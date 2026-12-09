@@ -54,7 +54,7 @@ namespace Updaemon.GithubDistributionService
 
         public async Task<Version?> GetLatestVersionAsync(string serviceName, CancellationToken cancellationToken = default)
         {
-            ResolvedRelease? latest = await ResolveReleaseAsync(GithubRemote.Parse(serviceName), wanted: null, cancellationToken);
+            ResolvedRelease? latest = await LatestAsync(GithubRemote.Parse(serviceName), cancellationToken);
             return latest?.Version;
         }
 
@@ -67,9 +67,7 @@ namespace Updaemon.GithubDistributionService
         {
             GithubRemote remote = GithubRemote.Parse(serviceName);
 
-            // With a version wanted, the resolver throws rather than answer null. It stays one method taking
-            // an optional version, as issue #29 settled, rather than split into a latest and a by-version lookup.
-            GithubRelease release = (await ResolveReleaseAsync(remote, version, cancellationToken))!.Release;
+            GithubRelease release = (await ReleaseOfAsync(remote, version, cancellationToken)).Release;
 
             ReleaseAssets<GithubAsset> assets = new ReleaseAssets<GithubAsset>(
                 $"release {release.TagName} of {remote.Repository}",
@@ -89,46 +87,75 @@ namespace Updaemon.GithubDistributionService
         private sealed record TaggedVersion(string Tag, Version Version);
 
         /// <summary>
-        /// The release the remote names: without a prefix, the repository's latest (<see cref="ResolveLatestAsync"/>);
-        /// with one, the highest version among the tags that carry it (<see cref="ResolveTaggedAsync"/>).
-        /// Without <paramref name="wanted"/>, the version check's release; with it, the release of that version,
+        /// The release the version check reads: without a prefix, the one GitHub marks Latest; with one, the
+        /// release of the highest version among the tags that carry it.
+        /// </summary>
+        /// <returns>Null when there is no such release, which the version check reports as no version.</returns>
+        private async Task<ResolvedRelease?> LatestAsync(GithubRemote remote, CancellationToken cancellationToken) =>
+            remote.TagPrefix == null
+                ? await MarkedLatestAsync(remote, cancellationToken)
+                : await FirstPublishedAsync(remote, await TaggedVersionsAsync(remote, remote.TagPrefix, cancellationToken), cancellationToken);
+
+        /// <summary>
+        /// The release of <paramref name="version"/>, from the same candidates <see cref="LatestAsync"/> reads,
         /// so a download takes the release the version was read from and never rebuilds a tag.
         /// </summary>
-        /// <returns>Null only without <paramref name="wanted"/>, when a remote without a prefix has no release of a readable version.</returns>
-        /// <exception cref="InvalidOperationException">No release carries the prefix, or none is of <paramref name="wanted"/>.</exception>
-        private async Task<ResolvedRelease?> ResolveReleaseAsync(GithubRemote remote, Version? wanted, CancellationToken cancellationToken) =>
-            remote.TagPrefix == null
-                ? await ResolveLatestAsync(remote, wanted, cancellationToken)
-                : await ResolveTaggedAsync(remote, remote.TagPrefix, wanted, cancellationToken);
-
-        /// <summary>The repository's latest release, when it is of <paramref name="wanted"/> or none is wanted.</summary>
         /// <exception cref="InvalidOperationException">
-        /// A version is wanted that the latest release is not of: it moved on since the version was read, and
-        /// the next update takes it.
+        /// No release is of <paramref name="version"/>: for a remote without a prefix, its latest release moved
+        /// on since the version was read, and the next update takes it.
         /// </exception>
-        private async Task<ResolvedRelease?> ResolveLatestAsync(GithubRemote remote, Version? wanted, CancellationToken cancellationToken)
+        private async Task<ResolvedRelease> ReleaseOfAsync(GithubRemote remote, Version version, CancellationToken cancellationToken) =>
+            remote.TagPrefix == null
+                ? await MarkedLatestOfAsync(remote, version, cancellationToken)
+                : await TaggedReleaseOfAsync(remote, remote.TagPrefix, version, cancellationToken);
+
+        /// <summary>The release GitHub marks Latest, which must be of <paramref name="version"/>.</summary>
+        /// <exception cref="InvalidOperationException">It is not: it moved on since the version was read, and the next update takes it.</exception>
+        private async Task<ResolvedRelease> MarkedLatestOfAsync(GithubRemote remote, Version version, CancellationToken cancellationToken)
         {
-            GithubRelease? latest = await _apiClient.GetLatestReleaseAsync(remote.Owner, remote.Repo, _githubToken, cancellationToken);
-            ResolvedRelease? resolved = latest != null && remote.VersionOf(latest.TagName, _versionParser) is { } version
-                ? new ResolvedRelease(latest, version)
-                : null;
-            if (wanted == null || resolved?.Version == wanted)
+            ResolvedRelease? latest = await MarkedLatestAsync(remote, cancellationToken);
+            if (latest != null && latest.Version == version)
             {
-                return resolved;
+                return latest;
             }
 
-            throw new InvalidOperationException(resolved == null
-                ? $"{remote.Repository} has no release of version {wanted}."
-                : $"The latest release of {remote.Repository} is now {resolved.Release.TagName}, not version {wanted}.");
+            throw new InvalidOperationException(latest == null
+                ? $"{remote.Repository} has no release of version {version}."
+                : $"The latest release of {remote.Repository} is now {latest.Release.TagName}, not version {version}.");
         }
 
         /// <summary>
-        /// The release of the highest version, or of <paramref name="wanted"/>, among the tags that carry the
-        /// prefix (GitHub sends only those). Each candidate's release is fetched in turn, highest version first,
-        /// passing over a tag with no published release or with a prerelease.
+        /// The release of <paramref name="version"/> among the tags that carry the prefix. Of several tags of
+        /// that version (a suffix is not part of it), the first is taken, in the order the version check reads them.
         /// </summary>
-        /// <exception cref="InvalidOperationException">No release carries the prefix, or none is of <paramref name="wanted"/>.</exception>
-        private async Task<ResolvedRelease> ResolveTaggedAsync(GithubRemote remote, string prefix, Version? wanted, CancellationToken cancellationToken)
+        /// <exception cref="InvalidOperationException">No tag of that version has a published release that is not a prerelease.</exception>
+        private async Task<ResolvedRelease> TaggedReleaseOfAsync(GithubRemote remote, string prefix, Version version, CancellationToken cancellationToken)
+        {
+            IReadOnlyList<TaggedVersion> tagged = await TaggedVersionsAsync(remote, prefix, cancellationToken);
+            ResolvedRelease? found = await FirstPublishedAsync(remote, tagged.Where(candidate => candidate.Version == version), cancellationToken);
+            if (found != null)
+            {
+                return found;
+            }
+
+            // Only on the way to an error: the highest release there is, to name beside the version wanted.
+            ResolvedRelease? highest = await FirstPublishedAsync(remote, tagged.Where(candidate => candidate.Version != version), cancellationToken);
+            throw new InvalidOperationException(highest == null
+                ? $"No release of {remote.Repository} is tagged {prefix}… with a version (drafts and prereleases are not counted)."
+                : $"No release of {remote.Repository} tagged {prefix}… is version {version}; the highest is {highest.Release.TagName}.");
+        }
+
+        /// <summary>The release GitHub marks Latest; null when there is none, or its tag names no version.</summary>
+        private async Task<ResolvedRelease?> MarkedLatestAsync(GithubRemote remote, CancellationToken cancellationToken)
+        {
+            GithubRelease? latest = await _apiClient.GetLatestReleaseAsync(remote.Owner, remote.Repo, _githubToken, cancellationToken);
+            return latest != null && remote.VersionOf(latest.TagName, _versionParser) is { } version
+                ? new ResolvedRelease(latest, version)
+                : null;
+        }
+
+        /// <summary>The tags that carry the prefix (GitHub sends only those) and name a version, highest version first.</summary>
+        private async Task<IReadOnlyList<TaggedVersion>> TaggedVersionsAsync(GithubRemote remote, string prefix, CancellationToken cancellationToken)
         {
             List<TaggedVersion> tagged = new List<TaggedVersion>();
             foreach (string tag in await _apiClient.GetMatchingTagsAsync(remote.Owner, remote.Repo, prefix, _githubToken, cancellationToken))
@@ -139,23 +166,14 @@ namespace Updaemon.GithubDistributionService
                 }
             }
 
-            tagged = tagged.OrderByDescending(candidate => candidate.Version).ToList();
-            ResolvedRelease? found = await FirstPublishedAsync(remote, tagged.Where(candidate => wanted == null || candidate.Version == wanted), cancellationToken);
-            if (found != null)
-            {
-                return found;
-            }
-
-            // Only on the way to an error: the highest release there is, to name beside the version wanted.
-            ResolvedRelease? highest = wanted == null
-                ? null
-                : await FirstPublishedAsync(remote, tagged.Where(candidate => candidate.Version != wanted), cancellationToken);
-            throw new InvalidOperationException(highest == null
-                ? $"No release of {remote.Repository} is tagged {prefix}… with a version (drafts and prereleases are not counted)."
-                : $"No release of {remote.Repository} tagged {prefix}… is version {wanted}; the highest is {highest.Release.TagName}.");
+            // A stable sort: tags of one version keep GitHub's order, so the check and the download take the same.
+            return tagged.OrderByDescending(candidate => candidate.Version).ToList();
         }
 
-        /// <summary>The release of the first of <paramref name="tagged"/> that has a published release that is not a prerelease.</summary>
+        /// <summary>
+        /// The release of the first of <paramref name="tagged"/> that has a published release that is not a
+        /// prerelease: each is fetched in turn, so a tag with no release or with a prerelease is passed over.
+        /// </summary>
         private async Task<ResolvedRelease?> FirstPublishedAsync(GithubRemote remote, IEnumerable<TaggedVersion> tagged, CancellationToken cancellationToken)
         {
             foreach (TaggedVersion candidate in tagged)

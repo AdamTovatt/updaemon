@@ -78,11 +78,37 @@ namespace Updaemon.GithubDistributionService.Tests
         }
 
         [Theory]
+        [InlineData("cli-v1.2.3rc1")]
+        [InlineData("cli-v1.2.3.linux")]
+        [InlineData("cli-v1.2.3_beta")]
+        public void VersionOf_VersionNeitherEndingTheTagNorBeforeASuffix_IsNull(string tag)
+        {
+            Assert.Null(GithubRemote.Parse("owner/repo@cli-v").VersionOf(tag, new VersionParser()));
+        }
+
+        [Theory]
         [InlineData("cli-1.2.3")]
         [InlineData("cli-v1.2.3")]
-        public void VersionOf_VersionRightAfterThePrefix_WithOrWithoutAV_IsRead(string tag)
+        [InlineData("cli-v1_2_3")]
+        public void VersionOf_VersionRightAfterThePrefix_IsRead(string tag)
         {
             Assert.Equal(new Version(1, 2, 3), GithubRemote.Parse("owner/repo@cli-").VersionOf(tag, new VersionParser()));
+        }
+
+        [Theory]
+        [InlineData("cli-v1.2.3-rc.4")]
+        [InlineData("cli-v1.2.3+build.5")]
+        public void VersionOf_VersionWithASuffix_IsReadWithoutIt(string tag)
+        {
+            Assert.Equal(new Version(1, 2, 3), GithubRemote.Parse("owner/repo@cli-").VersionOf(tag, new VersionParser()));
+        }
+
+        [Fact]
+        public void VersionOf_AnotherAppsTagGoingOnWithAVersion_IsReadOnlyToThatVersion()
+        {
+            // The limit the docs warn of: a prefix stopping short of its separator takes such a tag, but only
+            // its leading version is read, never the digits after it (which would make 2.1.1.0.0).
+            Assert.Equal(new Version(2, 1), GithubRemote.Parse("owner/repo@cli").VersionOf("cli2.1-v1.0.0", new VersionParser()));
         }
 
         [Fact]

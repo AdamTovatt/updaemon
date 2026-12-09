@@ -91,15 +91,13 @@ namespace Updaemon.GithubDistributionService.Tests
         }
 
         [Fact]
-        public async Task GetLatestVersionAsync_NoReleaseCarriesThePrefix_FailsNamingIt()
+        public async Task GetLatestVersionAsync_NoReleaseCarriesThePrefix_IsNoVersion()
         {
             TagsOnly("cli-v6.0.0");
             Publishes(Release("server-v9.0.0"), Release("cli-v5.0.0", prerelease: true));
 
-            InvalidOperationException exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                () => Service().GetLatestVersionAsync("owner/repo@cli-v"));
-
-            Assert.Equal("No release of owner/repo is tagged cli-v… with a version (drafts and prereleases are not counted).", exception.Message);
+            // As for a repository without a release: update reports no released version rather than a failure.
+            Assert.Null(await Service().GetLatestVersionAsync("owner/repo@cli-v"));
         }
 
         [Fact]
@@ -119,6 +117,19 @@ namespace Updaemon.GithubDistributionService.Tests
             await Service().DownloadVersionAsync("owner/repo@cli-v/byteshelf-cli.zip", new Version(4, 0, 1), "linux-arm64", _targetPath);
 
             await _apiClient.Received(1).DownloadReleaseAssetAsync(Arg.Is("owner"), Arg.Is("repo"), 41, Arg.Any<string>(), Arg.Is<string?>(token => token == null), Arg.Any<CancellationToken>());
+        }
+
+        [Fact]
+        public async Task TwoTagsOfOneVersion_CheckAndDownloadTakeTheSameRelease()
+        {
+            Publishes(Release("cli-v1.2.3", assetId: 1), Release("cli-v1.2.3+build.5", assetId: 2));
+
+            Version? version = await Service().GetLatestVersionAsync("owner/repo@cli-v");
+            await Service().DownloadVersionAsync("owner/repo@cli-v", version!, "linux-arm64", _targetPath);
+
+            Assert.Equal(new Version(1, 2, 3), version);
+            await _apiClient.DidNotReceive().GetReleaseByTagAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Is("cli-v1.2.3+build.5"), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+            await _apiClient.Received(1).DownloadReleaseAssetAsync(Arg.Is("owner"), Arg.Is("repo"), 1, Arg.Any<string>(), Arg.Is<string?>(token => token == null), Arg.Any<CancellationToken>());
         }
 
         [Fact]

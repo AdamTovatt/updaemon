@@ -10,8 +10,8 @@ namespace Updaemon.GithubDistributionService.Models
     /// other form is refused before anything is sent.
     /// </summary>
     /// <remarks>
-    /// A prefix ends at the first <c>/</c>, so tags such as <c>cli/v1.2.3</c> cannot be named: the settled
-    /// syntax puts the pattern after that <c>/</c>. A remote written so, <c>owner/repo@cli/v</c>, reads as the
+    /// A prefix ends at the first <c>/</c>, so tags such as <c>cli/v1.2.3</c> cannot be named: the pattern
+    /// follows that <c>/</c>. A remote written so, <c>owner/repo@cli/v</c>, reads as the
     /// prefix <c>cli</c>, which no such tag carries (the version must follow the prefix), so it fails naming
     /// the prefix rather than installing anything.
     /// </remarks>
@@ -19,8 +19,20 @@ namespace Updaemon.GithubDistributionService.Models
     {
         private const string Forms = "expected owner/repo or owner/repo@<tag prefix>, either optionally followed by /<pattern>";
 
-        /// <summary>What must follow a prefix for a tag to carry it: the version, with or without a <c>v</c>.</summary>
-        private static readonly Regex VersionStart = new Regex(@"^v?\d", RegexOptions.CultureInvariant);
+        /// <summary>
+        /// What must follow a prefix for a tag to carry it: the version, with or without a <c>v</c>, ending the
+        /// tag or followed by a <c>-</c> or <c>+</c> suffix. Only the version is read, so digits in a suffix never
+        /// join it, nor those of another app's tag (<c>cli2-v1.0.0</c> under <c>@cli</c> would otherwise be 2.1.0.0).
+        /// A prefix that stops short of its separator can still take another app's tag whose name goes on with a
+        /// version (<c>cli2.1-…</c> reads as 2.1), which is why the docs have a prefix run up to the version
+        /// (<c>@cli-v</c>); no rule on the tag alone can tell that apart.
+        /// </summary>
+        /// <remarks>
+        /// This rule stays here rather than in <see cref="IVersionParser"/>: a tag without a prefix is still read
+        /// whole, every run of digits joined, as every plugin and self-update read versions, and changing that
+        /// is outside telling a prefix's tags apart.
+        /// </remarks>
+        private static readonly Regex LeadingVersion = new Regex(@"^v?\d+(?:[._]\d+)*(?=$|[-+])", RegexOptions.CultureInvariant);
 
         private GithubRemote(string owner, string repo, string? tagPrefix, string? assetPattern)
         {
@@ -94,8 +106,8 @@ namespace Updaemon.GithubDistributionService.Models
                 return null;
             }
 
-            string rest = tag[TagPrefix.Length..];
-            return VersionStart.IsMatch(rest) ? versionParser.Parse(rest) : null;
+            Match version = LeadingVersion.Match(tag[TagPrefix.Length..]);
+            return version.Success ? versionParser.Parse(version.Value) : null;
         }
 
         /// <summary>The remote without its pattern, which <c>&lt;remote&gt;/&lt;pattern&gt;</c> extends to pick an asset.</summary>

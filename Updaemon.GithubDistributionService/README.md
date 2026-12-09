@@ -47,7 +47,7 @@ It asks for the token without showing it, which keeps it out of your shell's his
 - Without token: 60 requests per hour
 - With token: 5,000 requests per hour
 
-A remote without a tag prefix makes one request per check and per download. One with a prefix makes two: the list of tags with that prefix, then the release of the highest version. Each newer tag with no published release (a draft included) or with a prerelease costs one more request on the way down.
+A remote without a tag prefix makes one request per check and per download. One with a prefix makes two: the list of tags with that prefix, then the release of the highest version. Each newer tag with no published release (a draft included) or with a prerelease costs one more request on the way down, and a download whose version is not found tries the remaining tags to name the highest release.
 
 ### Service Name Format
 
@@ -55,7 +55,8 @@ The service name determines which GitHub repository and asset to download:
 
 **Format: `owner/repo[@<tag prefix>][/<pattern>]`**
 - With just `owner/repo`, the plugin takes the release GitHub marks Latest.
-- With `owner/repo@<tag prefix>`, such as `owner/repo@cli-v`, it takes the highest version among the releases whose tag starts with the prefix, passing over drafts and prereleases; they need not be marked Latest. The version must follow the prefix directly, with or without a `v`, and is read from there: `s3-v1.2.0` under `@s3-v` is 1.2.0, and `@cli` does not take `client-v9.0.0`. This is for a repository that releases several apps. An empty prefix is refused, and no release with the prefix fails, naming it. The prefix ends at the first `/`, which starts the pattern, so tags such as `cli/v1.2.3` cannot be named.
+- With `owner/repo@<tag prefix>`, such as `owner/repo@cli-v`, it takes the highest version among the releases whose tag starts with the prefix, passing over drafts and prereleases; they need not be marked Latest. The version must follow the prefix directly, with or without a `v`, and end the tag or be followed by a `-` or `+` suffix; only the version is read: `s3-v1.2.0` under `@s3-v` is 1.2.0, `cli-v1.2.3+build.5` is 1.2.3, and `@cli` does not take `client-v9.0.0`. A tag such as `cli-v1.2.3.linux` is skipped. Let the prefix run up to the version, as `@cli-v` does. This is for a repository that releases several apps. An empty prefix is refused. With no release carrying the prefix, `install` and `update` report that the remote has no released version. The prefix ends at the first `/`, which starts the pattern, so tags such as `cli/v1.2.3` cannot be named.
+- A download takes the release of the version the check read. Without a prefix, if the repository's latest release changes between the two, as when a release is published mid-update, the download fails naming both, and the next update takes the new one.
 - Without a pattern, the plugin picks the build for the machine updaemon runs on: the one asset named `*-<rid>.zip`, `*-<rid>.tar.gz` or `*-<rid>` (a bare binary), where `<rid>` is the machine's runtime identifier such as `linux-arm64`, `linux-x64` or `osx-arm64`. Name your release assets this way, e.g. `myapp-linux-arm64.zip`.
 - A pattern picks the asset instead. It supports wildcards: `*` (matches anything) and `?` (matches one character). Example: `microsoft/winget-cli/*.zip`
 
