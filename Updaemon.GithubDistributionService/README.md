@@ -47,7 +47,7 @@ It asks for the token without showing it, which keeps it out of your shell's his
 - Without token: 60 requests per hour
 - With token: 5,000 requests per hour
 
-A remote with a tag prefix reads every page of the repository's release list, 100 releases a page, on each check and again on each download, where a remote without one makes a single request. For a repository with a long release history, set a token.
+A remote without a tag prefix makes one request per check and per download. One with a prefix makes two: the list of tags with that prefix, then the release of the highest version. Each newer tag with no published release (a draft included) or with a prerelease costs one more request on the way down.
 
 ### Service Name Format
 

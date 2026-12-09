@@ -37,7 +37,10 @@ namespace Updaemon.GithubDistributionService.Tests
             public Task<GithubRelease?> GetLatestReleaseAsync(string owner, string repo, string? token, CancellationToken cancellationToken = default) =>
                 Task.FromResult<GithubRelease?>(new GithubRelease { TagName = "v1.2.3", Assets = _assets.ToArray() });
 
-            public Task<IReadOnlyList<GithubRelease>> GetReleasesAsync(string owner, string repo, string? token, CancellationToken cancellationToken = default) =>
+            public Task<IReadOnlyList<string>> GetMatchingTagsAsync(string owner, string repo, string prefix, string? token, CancellationToken cancellationToken = default) =>
+                throw new NotSupportedException();
+
+            public Task<GithubRelease?> GetReleaseByTagAsync(string owner, string repo, string tag, string? token, CancellationToken cancellationToken = default) =>
                 throw new NotSupportedException();
 
             public Task DownloadReleaseAssetAsync(string owner, string repo, long assetId, string targetFilePath, string? token, CancellationToken cancellationToken = default)

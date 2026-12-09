@@ -10,7 +10,16 @@ namespace Updaemon.GithubDistributionService.Tests
     {
         private readonly IGithubApiClient _apiClient = Substitute.For<IGithubApiClient>();
 
+        private readonly List<string> _tags = new List<string>();
+
         private readonly string _targetPath = Path.Combine(Path.GetTempPath(), $"github-prefix-{Guid.NewGuid():N}");
+
+        public GithubDistributionServiceTagPrefixTests()
+        {
+            // As GitHub's matching-refs does, only the tags that start with the prefix asked for.
+            _apiClient.GetMatchingTagsAsync(Arg.Is("owner"), Arg.Is("repo"), Arg.Any<string>(), Arg.Is<string?>(token => token == null), Arg.Any<CancellationToken>())
+                .Returns(call => (IReadOnlyList<string>)_tags.Where(tag => tag.StartsWith(call.ArgAt<string>(2), StringComparison.Ordinal)).ToList());
+        }
 
         public void Dispose()
         {
@@ -23,32 +32,42 @@ namespace Updaemon.GithubDistributionService.Tests
         private GithubDistributionService Service() =>
             new GithubDistributionService(_apiClient, new VersionParser(), Substitute.For<IDownloadPostProcessor>());
 
-        private static GithubRelease Release(string tag, long assetId = 0, bool draft = false, bool prerelease = false) =>
+        private static GithubRelease Release(string tag, long assetId = 0, bool prerelease = false) =>
             new GithubRelease
             {
                 TagName = tag,
-                Draft = draft,
                 Prerelease = prerelease,
                 Assets = new[] { new GithubAsset { Id = assetId, Name = "byteshelf-cli-linux-arm64.zip" } },
             };
 
-        private void Lists(params GithubRelease[] releases) =>
-            _apiClient.GetReleasesAsync("owner", "repo", null, Arg.Any<CancellationToken>()).Returns(releases);
+        /// <summary>Tags each release and serves it by its tag.</summary>
+        private void Publishes(params GithubRelease[] releases)
+        {
+            foreach (GithubRelease release in releases)
+            {
+                _tags.Add(release.TagName);
+                _apiClient.GetReleaseByTagAsync("owner", "repo", release.TagName, null, Arg.Any<CancellationToken>()).Returns(release);
+            }
+        }
+
+        /// <summary>Tags without a published release: GitHub serves none for them, nor a draft on them.</summary>
+        private void TagsOnly(params string[] tags) => _tags.AddRange(tags);
 
         [Fact]
-        public async Task GetLatestVersionAsync_LatestIsAnotherApps_TakesTheHighestVersionWithThePrefix()
+        public async Task GetLatestVersionAsync_TakesTheHighestVersionAndFetchesOnlyItsRelease()
         {
-            Lists(Release("server-v9.0.0"), Release("cli-v4.0.1"), Release("cli-v4.10.0"), Release("cli-v4.2.0"));
+            Publishes(Release("server-v9.0.0"), Release("cli-v4.0.1"), Release("cli-v4.10.0"), Release("cli-v4.2.0"));
 
             Version? version = await Service().GetLatestVersionAsync("owner/repo@cli-v");
 
             Assert.Equal(new Version(4, 10, 0), version);
+            await _apiClient.ReceivedWithAnyArgs(1).GetReleaseByTagAsync(default!, default!, default!, default);
         }
 
         [Fact]
         public async Task GetLatestVersionAsync_AnotherAppsTagStartingWithThePrefix_IsNotTaken()
         {
-            Lists(Release("cli-plugin-v2.0.0"), Release("cli-v1.0.0"));
+            Publishes(Release("cli-plugin-v2.0.0"), Release("cli-v1.0.0"));
 
             Assert.Equal(new Version(1, 0, 0), await Service().GetLatestVersionAsync("owner/repo@cli-"));
         }
@@ -56,15 +75,17 @@ namespace Updaemon.GithubDistributionService.Tests
         [Fact]
         public async Task GetLatestVersionAsync_PrefixWithDigits_DoesNotReadThemAsTheVersion()
         {
-            Lists(Release("s3-v1.2.0"));
+            Publishes(Release("s3-v1.2.0"));
 
             Assert.Equal(new Version(1, 2, 0), await Service().GetLatestVersionAsync("owner/repo@s3-v"));
         }
 
         [Fact]
-        public async Task GetLatestVersionAsync_DraftsAndPrereleases_AreSkipped()
+        public async Task GetLatestVersionAsync_TagsWithoutAPublishedReleaseAndPrereleases_AreSteppedPast()
         {
-            Lists(Release("cli-v5.0.0", draft: true), Release("cli-v4.2.0", prerelease: true), Release("cli-v4.0.0"));
+            // cli-v5.0.0 stands for a draft, which GitHub serves by no tag.
+            TagsOnly("cli-v6.0.0", "cli-v5.0.0");
+            Publishes(Release("cli-v4.2.0", prerelease: true), Release("cli-v4.0.0"));
 
             Assert.Equal(new Version(4, 0, 0), await Service().GetLatestVersionAsync("owner/repo@cli-v"));
         }
@@ -72,7 +93,8 @@ namespace Updaemon.GithubDistributionService.Tests
         [Fact]
         public async Task GetLatestVersionAsync_NoReleaseCarriesThePrefix_FailsNamingIt()
         {
-            Lists(Release("server-v9.0.0"), Release("cli-v5.0.0", draft: true));
+            TagsOnly("cli-v6.0.0");
+            Publishes(Release("server-v9.0.0"), Release("cli-v5.0.0", prerelease: true));
 
             InvalidOperationException exception = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => Service().GetLatestVersionAsync("owner/repo@cli-v"));
@@ -92,7 +114,7 @@ namespace Updaemon.GithubDistributionService.Tests
                     new GithubAsset { Id = 42, Name = "byteshelf-cli-extras.zip" },
                 },
             };
-            Lists(Release("server-v9.0.0", assetId: 90), Release("cli-v4.1.0", assetId: 410), older);
+            Publishes(Release("server-v4.0.1", assetId: 90), Release("cli-v4.1.0", assetId: 410), older);
 
             await Service().DownloadVersionAsync("owner/repo@cli-v/byteshelf-cli.zip", new Version(4, 0, 1), "linux-arm64", _targetPath);
 
@@ -102,7 +124,8 @@ namespace Updaemon.GithubDistributionService.Tests
         [Fact]
         public async Task DownloadVersionAsync_NoReleaseOfThatVersionWithThePrefix_FailsNamingBoth()
         {
-            Lists(Release("server-v4.0.1"), Release("cli-v4.1.0"));
+            TagsOnly("cli-v4.0.1");
+            Publishes(Release("server-v4.0.1"), Release("cli-v4.1.0"));
 
             InvalidOperationException exception = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => Service().DownloadVersionAsync("owner/repo@cli-v", new Version(4, 0, 1), "linux-arm64", _targetPath));
@@ -111,9 +134,32 @@ namespace Updaemon.GithubDistributionService.Tests
         }
 
         [Fact]
+        public async Task DownloadVersionAsync_ThatVersionIsAPrerelease_FailsNamingTheHighestRelease()
+        {
+            Publishes(Release("cli-v4.1.0", prerelease: true), Release("cli-v4.0.0"));
+
+            InvalidOperationException exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => Service().DownloadVersionAsync("owner/repo@cli-v", new Version(4, 1, 0), "linux-arm64", _targetPath));
+
+            Assert.Equal("No release of owner/repo tagged cli-v… is version 4.1.0; the highest is cli-v4.0.0.", exception.Message);
+        }
+
+        [Fact]
+        public async Task DownloadVersionAsync_NoReleaseCarriesThePrefix_FailsNamingIt()
+        {
+            TagsOnly("cli-v4.0.1");
+            Publishes(Release("cli-v4.1.0", prerelease: true));
+
+            InvalidOperationException exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => Service().DownloadVersionAsync("owner/repo@cli-v", new Version(4, 0, 1), "linux-arm64", _targetPath));
+
+            Assert.Equal("No release of owner/repo is tagged cli-v… with a version (drafts and prereleases are not counted).", exception.Message);
+        }
+
+        [Fact]
         public async Task DownloadVersionAsync_NoAssetForThisMachine_SuggestsAPatternAfterThePrefix()
         {
-            Lists(new GithubRelease { TagName = "cli-v4.0.1", Assets = new[] { new GithubAsset { Name = "byteshelf-cli.zip" } } });
+            Publishes(new GithubRelease { TagName = "cli-v4.0.1", Assets = new[] { new GithubAsset { Name = "byteshelf-cli.zip" } } });
 
             InvalidOperationException exception = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => Service().DownloadVersionAsync("owner/repo@cli-v", new Version(4, 0, 1), "linux-arm64", _targetPath));

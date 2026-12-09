@@ -202,7 +202,7 @@ namespace Updaemon.GithubDistributionService.Tests
         }
 
         [Fact]
-        public async Task CheckAndDownload_ReadTheLatestReleaseAndNeverTheListing()
+        public async Task CheckAndDownload_ReadTheLatestReleaseAndNeverTheTags()
         {
             IGithubApiClient apiClient = Substitute.For<IGithubApiClient>();
             apiClient.GetLatestReleaseAsync("owner", "repo", null, Arg.Any<CancellationToken>())
@@ -215,7 +215,7 @@ namespace Updaemon.GithubDistributionService.Tests
 
             Assert.Equal(new Version(1, 2, 3), version);
             await apiClient.Received(1).DownloadReleaseAssetAsync(Arg.Is("owner"), Arg.Is("repo"), 5, Arg.Any<string>(), Arg.Is<string?>(token => token == null), Arg.Any<CancellationToken>());
-            await apiClient.DidNotReceiveWithAnyArgs().GetReleasesAsync(default!, default!, default);
+            await apiClient.DidNotReceiveWithAnyArgs().GetMatchingTagsAsync(default!, default!, default!, default);
         }
 
         [Fact]
