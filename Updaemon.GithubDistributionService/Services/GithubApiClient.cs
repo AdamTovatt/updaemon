@@ -25,13 +25,39 @@ namespace Updaemon.GithubDistributionService.Services
             string? token,
             CancellationToken cancellationToken = default)
         {
-            using (HttpResponseMessage? response = await GitHubAccess.GetReleaseAsync(_httpClient, owner, repo, "latest", token, cancellationToken))
-            {
-                if (response == null)
-                {
-                    return null;
-                }
+            return await ReadReleaseAsync(await GitHubAccess.GetReleaseAsync(_httpClient, owner, repo, "latest", token, cancellationToken), cancellationToken);
+        }
 
+        public Task<IReadOnlyList<string>> GetMatchingTagsAsync(
+            string owner,
+            string repo,
+            string prefix,
+            string? token,
+            CancellationToken cancellationToken = default)
+        {
+            return GitHubAccess.GetMatchingTagsAsync(_httpClient, owner, repo, prefix, token, cancellationToken);
+        }
+
+        public async Task<GithubRelease?> GetReleaseByTagAsync(
+            string owner,
+            string repo,
+            string tag,
+            string? token,
+            CancellationToken cancellationToken = default)
+        {
+            return await ReadReleaseAsync(await GitHubAccess.GetReleaseByTagAsync(_httpClient, owner, repo, tag, token, cancellationToken), cancellationToken);
+        }
+
+        /// <summary>The release <paramref name="response"/> carries; null when there was none to answer with.</summary>
+        private static async Task<GithubRelease?> ReadReleaseAsync(HttpResponseMessage? response, CancellationToken cancellationToken)
+        {
+            if (response == null)
+            {
+                return null;
+            }
+
+            using (response)
+            {
                 string jsonContent = await response.Content.ReadAsStringAsync(cancellationToken);
                 return JsonSerializer.Deserialize(jsonContent, GithubJsonContext.Default.GithubRelease);
             }

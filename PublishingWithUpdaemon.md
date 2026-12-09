@@ -17,6 +17,10 @@ Also publish a `SHA256SUMS` asset: one `<sha-256>  <asset name>` line per asset,
 
 Versions come from the release tag, for example `v1.2.0`.
 
+### Several apps from one repository
+
+`github:owner/repo` takes the release GitHub marks Latest, so a repository can serve one app that way. Release each other app under tags of its own prefix, such as `cli-v1.2.0`, and install it with the prefix after `@`: `github:owner/repo@cli-v`. Updaemon then takes the highest version among the releases whose tag starts with the prefix, passing over drafts and prereleases, and reads the version from what follows the prefix, so `s3-v1.2.0` under `@s3-v` is version 1.2.0. The version must follow the prefix directly, with or without a `v`, so `@cli` does not take `client-v9.0.0`. It must end the tag or be followed by a `-` or `+` suffix, which is not part of the version: `cli-v1.2.3+build.5` is 1.2.3, so a fix needs a new version number to reach machines that have 1.2.3, and a tag such as `cli-v1.2.3.linux` is skipped. Let the prefix run up to the version, as `@cli-v` does, so no other app's tag can start with it. The prefix cannot hold a `/`, so tag `cli-v1.2.0` rather than `cli/v1.2.0`. These releases need not be marked Latest: publish them with `gh release create --latest=false` so the main app keeps the mark. A pattern goes after the prefix: `github:owner/repo@cli-v/<pattern>`.
+
 ## On a ByteShelf shelf
 
 The `byteshelf` plugin reads a ByteShelf 2.0 shelf. Put each version in a directory named like a release tag, holding the same assets and `SHA256SUMS`:
@@ -124,7 +128,7 @@ Updaemon runs the executable of the host version that would run, with the `check
 
 Publish an extension as an app is published: an asset per platform or one the remote names, and a `SHA256SUMS`. Its archive needs no `updaemon.json`, and one in it is ignored. Its files get the owner and permissions the host's own have: a host that runs system-wide as a user of its own only reads them.
 
-An extension in its host's own repository must not have an asset that ends in `-<rid>.zip`, `-<rid>.tar.gz` or `-<rid>`, as updaemon would then find several for the host. Name it otherwise, such as `byteshelf-images.zip`, and name it in the remote: `github:owner/byteshelf/byteshelf-images.zip`. Two things follow from that. The remote reads the repository's latest release, so every release of the host must carry the extension's asset, or updating the extension fails. And it names the same asset on every platform, so an extension with a build per platform goes in a repository of its own, with assets named as an app's are.
+An extension in its host's own repository must not have an asset that ends in `-<rid>.zip`, `-<rid>.tar.gz` or `-<rid>`, as updaemon would then find several for the host. Name it otherwise, such as `byteshelf-images.zip`, and name it in the remote: `github:owner/byteshelf/byteshelf-images.zip`. Two things follow from that. That remote reads the repository's latest release, so every release of the host must carry the extension's asset, or updating the extension fails; an extension released under tags of its own takes a prefix instead, as in `github:owner/byteshelf@images-v/byteshelf-images.zip` (see [Several apps from one repository](#several-apps-from-one-repository)). And the remote names the same asset on every platform, so an extension with a build per platform goes in a repository of its own, with assets named as an app's are.
 
 An extension has no settings, data or service of its own. A value it reads from the environment can be set on the host with `updaemon set`, which takes keys the host does not declare.
 

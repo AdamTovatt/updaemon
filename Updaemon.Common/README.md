@@ -98,7 +98,7 @@ class Program
 - Routes calls to your `IDistributionService` implementation
 - Converts exceptions to RPC error responses carrying the exception's message only
 
-Updaemon shows that message to the user as is, with no stack trace, so make it say what went wrong and what to change (e.g. `Invalid GitHub remote 'myapp': expected owner/repo or owner/repo/<pattern>.`).
+Updaemon shows that message to the user as is, with no stack trace, so make it say what went wrong and what to change (e.g. `Invalid GitHub remote 'myapp': expected owner/repo or owner/repo@<tag prefix>, either optionally followed by /<pattern>.`).
 
 When a call fails for want of a secret, throw `CredentialNeededException` with a `CredentialNeed`: the secret's name and the problem (`Missing`, `Rejected` or `RateLimited`; for a rate limit, the message says when it resets). At a terminal, updaemon then asks for the secret without showing it, saves it and calls again once; a rate limit is only reported. Without a terminal, it names the `updaemon secret-set` command. For GitHub, `GitHubAccess` makes the requests and throws it for you.
 

@@ -37,6 +37,12 @@ namespace Updaemon.GithubDistributionService.Tests
             public Task<GithubRelease?> GetLatestReleaseAsync(string owner, string repo, string? token, CancellationToken cancellationToken = default) =>
                 Task.FromResult<GithubRelease?>(new GithubRelease { TagName = "v1.2.3", Assets = _assets.ToArray() });
 
+            public Task<IReadOnlyList<string>> GetMatchingTagsAsync(string owner, string repo, string prefix, string? token, CancellationToken cancellationToken = default) =>
+                throw new NotSupportedException();
+
+            public Task<GithubRelease?> GetReleaseByTagAsync(string owner, string repo, string tag, string? token, CancellationToken cancellationToken = default) =>
+                throw new NotSupportedException();
+
             public Task DownloadReleaseAssetAsync(string owner, string repo, long assetId, string targetFilePath, string? token, CancellationToken cancellationToken = default)
             {
                 Downloaded.Add(assetId);
@@ -57,7 +63,7 @@ namespace Updaemon.GithubDistributionService.Tests
             string.Concat(listed.Select(entry => $"{Sha256(entry.Content)}  {entry.Name}\n"));
 
         private Task<DownloadResult> DownloadAsync(FakeGithub github, string remote = "owner/repo") =>
-            new GithubDistributionService(github, Substitute.For<IVersionParser>(), _postProcessor).DownloadVersionAsync(remote, new Version(1, 2, 3), "linux-arm64", _targetPath);
+            new GithubDistributionService(github, new VersionParser(), _postProcessor).DownloadVersionAsync(remote, new Version(1, 2, 3), "linux-arm64", _targetPath);
 
         public void Dispose()
         {

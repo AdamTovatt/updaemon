@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text.Json;
 using Updaemon.Common.Models;
 
 namespace Updaemon.Common.Utilities
@@ -68,6 +69,63 @@ namespace Updaemon.Common.Utilities
                 EnsureSuccess(repository);
                 return null;
             }
+        }
+
+        /// <summary>
+        /// The names of a repository's tags that start with <paramref name="prefix"/>, as GitHub's
+        /// <c>git/matching-refs</c> lists them, all in one response. Only the matching tags are sent, so what
+        /// a repository tags for other apps costs nothing.
+        /// </summary>
+        /// <exception cref="CredentialNeededException">The repository was not found without a token, the token was rejected, or the rate limit is used up.</exception>
+        /// <exception cref="InvalidOperationException">The repository was not found with a token.</exception>
+        /// <exception cref="HttpRequestException">Any other failure.</exception>
+        public static async Task<IReadOnlyList<string>> GetMatchingTagsAsync(HttpClient httpClient, string owner, string repo, string prefix, string? token, CancellationToken cancellationToken)
+        {
+            using (HttpResponseMessage response = await SendAsync(httpClient, new Uri($"https://api.github.com/repos/{owner}/{repo}/git/matching-refs/tags/{Uri.EscapeDataString(prefix)}"), token, cancellationToken))
+            {
+                // No matching tag is an empty list, not a 404: a 404 is the repository's.
+                if (response.StatusCode == HttpStatusCode.NotFound)
+                {
+                    throw RepositoryNotFound(owner, repo, HasToken(token));
+                }
+
+                // A repository without a commit has no refs at all, which GitHub answers with 409.
+                if (response.StatusCode == HttpStatusCode.Conflict)
+                {
+                    return Array.Empty<string>();
+                }
+
+                EnsureSuccess(response);
+
+                // matching-refs/tags/<prefix> answers only refs/tags/<prefix>…, so each name is what follows refs/tags/.
+                const string TagRef = "refs/tags/";
+                using (JsonDocument refs = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(cancellationToken)))
+                {
+                    return refs.RootElement.EnumerateArray()
+                        .Select(reference => reference.GetProperty("ref").GetString()![TagRef.Length..])
+                        .ToList();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The response for the release of <paramref name="tag"/>, its body not yet read; null when the tag has
+        /// no published release (GitHub serves no draft by its tag). Unlike <see cref="GetReleaseAsync"/>, a 404
+        /// is not looked into further: it is for a caller that has already reached the repository, such as
+        /// through <see cref="GetMatchingTagsAsync"/>, so the tag's release is all a 404 can be about.
+        /// </summary>
+        /// <exception cref="CredentialNeededException">The token was rejected or the rate limit is used up.</exception>
+        /// <exception cref="HttpRequestException">Any other failure.</exception>
+        public static async Task<HttpResponseMessage?> GetReleaseByTagAsync(HttpClient httpClient, string owner, string repo, string tag, string? token, CancellationToken cancellationToken)
+        {
+            HttpResponseMessage response = await SendAsync(httpClient, new Uri($"https://api.github.com/repos/{owner}/{repo}/releases/tags/{Uri.EscapeDataString(tag)}"), token, cancellationToken);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                response.Dispose();
+                return null;
+            }
+
+            return EnsureSuccessOrDispose(response);
         }
 
         /// <summary>A release asset's bytes, by its API address (as a private repository needs) or its download address.</summary>

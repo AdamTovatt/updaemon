@@ -76,7 +76,7 @@ The script installs the latest release for this machine and links the `updaemon`
 sudo updaemon install byteshelf --from github:owner/byteshelf
 ```
 
-`--from` names the distribution plugin and what that plugin calls the app; for GitHub, that is `owner/repo`. A plugin from updaemon's registry, such as `github`, is installed the first time an app needs it. Give settings up front with `--set KEY=VALUE`; `install` asks for any required setting that is still missing.
+`--from` names the distribution plugin and what that plugin calls the app; for GitHub, that is `owner/repo`, whose latest release is installed. A repository that releases several apps tells them apart by tag prefix: `github:owner/repo@cli-v` takes the highest version among the releases tagged `cli-v…`, and `update` keeps to that prefix (see [Publishing with Updaemon](PublishingWithUpdaemon.md#several-apps-from-one-repository)). Either form takes `/<pattern>` to pick the asset. A plugin from updaemon's registry, such as `github`, is installed the first time an app needs it. Give settings up front with `--set KEY=VALUE`; `install` asks for any required setting that is still missing.
 
 A release without `updaemon.json` can still be installed: `--command <name>` puts its executable on PATH under that name, and `--service` runs it as a service.
 

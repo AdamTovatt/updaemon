@@ -22,6 +22,21 @@ namespace Updaemon.GithubDistributionService.Interfaces
         Task<GithubRelease?> GetLatestReleaseAsync(string owner, string repo, string? token, CancellationToken cancellationToken = default);
 
         /// <summary>
+        /// Gets the names of a GitHub repository's tags that start with <paramref name="prefix"/>.
+        /// </summary>
+        /// <returns>The tag names, empty when none starts with the prefix.</returns>
+        /// <exception cref="Common.Utilities.CredentialNeededException">The repository was not found without a token: it may be private.</exception>
+        /// <exception cref="InvalidOperationException">The repository was not found with a token: the token may not reach it.</exception>
+        Task<IReadOnlyList<string>> GetMatchingTagsAsync(string owner, string repo, string prefix, string? token, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Gets the release of a tag, in a repository already reached (a missing repository reads as a tag
+        /// without a release). GitHub serves published releases only, so a draft is never one.
+        /// </summary>
+        /// <returns>The release, or null when the tag has no published release.</returns>
+        Task<GithubRelease?> GetReleaseByTagAsync(string owner, string repo, string tag, string? token, CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// Downloads a release asset via the GitHub API to a target file path.
         /// Works for private repositories when authenticated.
         /// </summary>
