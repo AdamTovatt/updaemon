@@ -22,6 +22,14 @@ namespace Updaemon.GithubDistributionService.Interfaces
         Task<GithubRelease?> GetLatestReleaseAsync(string owner, string repo, string? token, CancellationToken cancellationToken = default);
 
         /// <summary>
+        /// Gets every release of a GitHub repository, drafts and prereleases included.
+        /// </summary>
+        /// <returns>The releases, empty when the repository has none.</returns>
+        /// <exception cref="Common.Utilities.CredentialNeededException">The repository was not found without a token: it may be private.</exception>
+        /// <exception cref="InvalidOperationException">The repository was not found with a token: the token may not reach it.</exception>
+        Task<IReadOnlyList<GithubRelease>> GetReleasesAsync(string owner, string repo, string? token, CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// Downloads a release asset via the GitHub API to a target file path.
         /// Works for private repositories when authenticated.
         /// </summary>

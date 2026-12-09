@@ -47,12 +47,16 @@ It asks for the token without showing it, which keeps it out of your shell's his
 - Without token: 60 requests per hour
 - With token: 5,000 requests per hour
 
+A remote with a tag prefix reads every page of the repository's release list, 100 releases a page, on each check and again on each download, where a remote without one makes a single request. For a repository with a long release history, set a token.
+
 ### Service Name Format
 
 The service name determines which GitHub repository and asset to download:
 
-**Format: `owner/repo` or `owner/repo/<pattern>`**
-- With just `owner/repo`, the plugin picks the build for the machine updaemon runs on: the one asset named `*-<rid>.zip`, `*-<rid>.tar.gz` or `*-<rid>` (a bare binary), where `<rid>` is the machine's runtime identifier such as `linux-arm64`, `linux-x64` or `osx-arm64`. Name your release assets this way, e.g. `myapp-linux-arm64.zip`.
+**Format: `owner/repo[@<tag prefix>][/<pattern>]`**
+- With just `owner/repo`, the plugin takes the release GitHub marks Latest.
+- With `owner/repo@<tag prefix>`, such as `owner/repo@cli-v`, it takes the highest version among the releases whose tag starts with the prefix, passing over drafts and prereleases; they need not be marked Latest. The version must follow the prefix directly, with or without a `v`, and is read from there: `s3-v1.2.0` under `@s3-v` is 1.2.0, and `@cli` does not take `client-v9.0.0`. This is for a repository that releases several apps. An empty prefix is refused, and no release with the prefix fails, naming it. The prefix ends at the first `/`, which starts the pattern, so tags such as `cli/v1.2.3` cannot be named.
+- Without a pattern, the plugin picks the build for the machine updaemon runs on: the one asset named `*-<rid>.zip`, `*-<rid>.tar.gz` or `*-<rid>` (a bare binary), where `<rid>` is the machine's runtime identifier such as `linux-arm64`, `linux-x64` or `osx-arm64`. Name your release assets this way, e.g. `myapp-linux-arm64.zip`.
 - A pattern picks the asset instead. It supports wildcards: `*` (matches anything) and `?` (matches one character). Example: `microsoft/winget-cli/*.zip`
 
 ## Usage
@@ -79,6 +83,8 @@ Without a pattern (`--from github:organization/myapp`), the plugin picks the ass
 | Pattern | Matches | Use Case |
 |---------|---------|----------|
 | `owner/repo` | `*-<rid>.zip`, `*-<rid>.tar.gz` or `*-<rid>` for this machine | Releases that follow the naming convention |
+| `owner/repo@cli-v` | `*-<rid>.zip`, `*-<rid>.tar.gz` or `*-<rid>` in the `cli-v…` release of the highest version | One of several apps released from a repository |
+| `owner/repo@cli-v/cli.zip` | `cli.zip` in the `cli-v…` release of the highest version | A prefix and a pattern together |
 | `owner/repo/*.zip` | Any `.zip` file | Releases with mixed file types |
 | `owner/repo/app-linux-*.zip` | Files starting with `app-linux-` and ending with `.zip` | Platform-specific binaries |
 | `owner/repo/*-x64.zip` | Files ending with `-x64.zip` | Architecture-specific archives |
@@ -87,7 +93,7 @@ Without a pattern (`--from github:organization/myapp`), the plugin picks the ass
 ### Pattern Matching Behavior
 
 - Patterns and the runtime suffix are **case-insensitive**
-- If no asset matches, or several do, the download fails with the release's asset names, one per line, and the `owner/repo/<pattern>` form to pick one
+- If no asset matches, or several do, the download fails with the release's asset names, one per line, and the `owner/repo/<pattern>` form to pick one (`owner/repo@<tag prefix>/<pattern>` for a remote with a prefix)
 - Leading and trailing slashes in service names are automatically stripped
 
 ## Version Parsing

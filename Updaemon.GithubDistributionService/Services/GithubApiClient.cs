@@ -37,6 +37,15 @@ namespace Updaemon.GithubDistributionService.Services
             }
         }
 
+        public Task<IReadOnlyList<GithubRelease>> GetReleasesAsync(
+            string owner,
+            string repo,
+            string? token,
+            CancellationToken cancellationToken = default)
+        {
+            return GitHubAccess.GetReleasesAsync(_httpClient, owner, repo, token, GithubJsonContext.Default.GithubReleaseArray, cancellationToken);
+        }
+
         public async Task DownloadReleaseAssetAsync(
             string owner,
             string repo,

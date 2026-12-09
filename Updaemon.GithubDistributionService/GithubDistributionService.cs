@@ -54,17 +54,8 @@ namespace Updaemon.GithubDistributionService
 
         public async Task<Version?> GetLatestVersionAsync(string serviceName, CancellationToken cancellationToken = default)
         {
-            (string owner, string repo, string? _) = ParseServiceName(serviceName);
-
-            GithubRelease? release = await _apiClient.GetLatestReleaseAsync(owner, repo, _githubToken, cancellationToken);
-            if (release == null)
-            {
-                return null;
-            }
-
-            // Parse version from tag name - we don't care about assets here
-            Version? version = _versionParser.Parse(release.TagName);
-            return version;
+            ResolvedRelease? latest = await ResolveReleaseAsync(GithubRemote.Parse(serviceName), wanted: null, cancellationToken);
+            return latest?.Version;
         }
 
         public async Task<DownloadResult> DownloadVersionAsync(
@@ -74,49 +65,91 @@ namespace Updaemon.GithubDistributionService
             string targetPath,
             CancellationToken cancellationToken = default)
         {
-            (string owner, string repo, string? filenamePattern) = ParseServiceName(serviceName);
+            GithubRemote remote = GithubRemote.Parse(serviceName);
 
-            // Get the latest release (we should get the same one that was checked in GetLatestVersionAsync)
-            GithubRelease? release = await _apiClient.GetLatestReleaseAsync(owner, repo, _githubToken, cancellationToken);
-            if (release == null)
-            {
-                throw new InvalidOperationException($"Release not found for {owner}/{repo}");
-            }
+            // With a version wanted, the resolver throws rather than answer null. It stays one method taking
+            // an optional version, as issue #29 settled, rather than split into a latest and a by-version lookup.
+            GithubRelease release = (await ResolveReleaseAsync(remote, version, cancellationToken))!.Release;
 
             ReleaseAssets<GithubAsset> assets = new ReleaseAssets<GithubAsset>(
-                $"release {release.TagName} of {owner}/{repo}",
-                $"{owner}/{repo}",
+                $"release {release.TagName} of {remote.Repository}",
+                remote.ToString(),
                 release.Assets,
                 asset => asset.Name,
-                (asset, token) => _apiClient.ReadReleaseAssetTextAsync(owner, repo, asset.Id, _githubToken, token),
-                (asset, filePath, token) => _apiClient.DownloadReleaseAssetAsync(owner, repo, asset.Id, filePath, _githubToken, token),
+                (asset, token) => _apiClient.ReadReleaseAssetTextAsync(remote.Owner, remote.Repo, asset.Id, _githubToken, token),
+                (asset, filePath, token) => _apiClient.DownloadReleaseAssetAsync(remote.Owner, remote.Repo, asset.Id, filePath, _githubToken, token),
                 _postProcessor);
-            return await assets.DownloadAsync(filenamePattern, runtimeIdentifier, targetPath, cancellationToken);
+            return await assets.DownloadAsync(remote.AssetPattern, runtimeIdentifier, targetPath, cancellationToken);
         }
 
+        /// <summary>A release and the version it is of.</summary>
+        private sealed record ResolvedRelease(GithubRelease Release, Version Version);
+
         /// <summary>
-        /// Parses a service name into owner, repo, and optional filename pattern.
-        /// Handles leading/trailing slashes gracefully.
+        /// The release the remote names. Its candidates are the repository's latest release, or with a tag
+        /// prefix, every release that is neither a draft nor a prerelease and whose tag starts with it.
+        /// Without <paramref name="wanted"/>, the candidate of the highest version; with it, the candidate of
+        /// that version, so a download takes the release the version was read from and never rebuilds a tag.
         /// </summary>
-        /// <param name="serviceName">Service name in format "owner/repo" or "owner/repo/pattern"</param>
-        /// <returns>Tuple of (owner, repo, filenamePattern)</returns>
-        private (string owner, string repo, string? filenamePattern) ParseServiceName(string serviceName)
+        /// <returns>Null only without <paramref name="wanted"/>, when a remote without a prefix has no release of a readable version.</returns>
+        /// <exception cref="InvalidOperationException">
+        /// No release carries the prefix, or no candidate is of <paramref name="wanted"/>: for a remote without
+        /// a prefix, its latest release moved on since the version was read, and the next update takes it.
+        /// </exception>
+        private async Task<ResolvedRelease?> ResolveReleaseAsync(GithubRemote remote, Version? wanted, CancellationToken cancellationToken)
         {
-            // Strip leading and trailing slashes
-            string normalized = serviceName.Trim('/');
-
-            string[] parts = normalized.Split('/');
-
-            if (parts.Length < 2)
+            IReadOnlyList<ResolvedRelease> candidates = await CandidatesAsync(remote, cancellationToken);
+            // Releases are listed by creation date, so every page is read to find the highest version, by the
+            // version check and again by the download: keeping the list between two plugin calls would need
+            // state across them, for the requests of a long release history (the README says to set a token).
+            ResolvedRelease? best = candidates.MaxBy(candidate => candidate.Version);
+            if (best == null && remote.TagPrefix != null)
             {
-                throw new ArgumentException($"Invalid GitHub remote '{serviceName}': expected owner/repo or owner/repo/<pattern>.");
+                throw new InvalidOperationException(
+                    $"No release of {remote.Repository} is tagged {remote.TagPrefix}… with a version (drafts and prereleases are not counted).");
             }
 
-            string owner = parts[0];
-            string repo = parts[1];
-            string? filenamePattern = parts.Length > 2 ? parts[2] : null;
+            if (wanted == null)
+            {
+                return best;
+            }
 
-            return (owner, repo, filenamePattern);
+            return candidates.FirstOrDefault(candidate => candidate.Version == wanted)
+                ?? throw new InvalidOperationException(
+                    (remote.TagPrefix, best) switch
+                    {
+                        // With a prefix, no candidate at all already failed above.
+                        (_, null) => $"{remote.Repository} has no release of version {wanted}.",
+                        (null, { } latest) => $"The latest release of {remote.Repository} is now {latest.Release.TagName}, not version {wanted}.",
+                        (_, { } highest) => $"No release of {remote.Repository} tagged {remote.TagPrefix}… is version {wanted}; the highest is {highest.Release.TagName}.",
+                    });
+        }
+
+        private async Task<IReadOnlyList<ResolvedRelease>> CandidatesAsync(GithubRemote remote, CancellationToken cancellationToken)
+        {
+            IEnumerable<GithubRelease> releases;
+            if (remote.TagPrefix == null)
+            {
+                GithubRelease? latest = await _apiClient.GetLatestReleaseAsync(remote.Owner, remote.Repo, _githubToken, cancellationToken);
+                releases = latest == null ? Array.Empty<GithubRelease>() : new[] { latest };
+            }
+            else
+            {
+                releases = (await _apiClient.GetReleasesAsync(remote.Owner, remote.Repo, _githubToken, cancellationToken))
+                    .Where(release => !release.Draft && !release.Prerelease);
+            }
+
+            List<ResolvedRelease> candidates = new List<ResolvedRelease>();
+            foreach (GithubRelease release in releases)
+            {
+                Version? version = remote.VersionOf(release.TagName, _versionParser);
+                if (version != null)
+                {
+                    candidates.Add(new ResolvedRelease(release, version));
+                }
+            }
+
+            return candidates;
         }
     }
 }

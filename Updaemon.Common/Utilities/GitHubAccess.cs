@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Updaemon.Common.Models;
 
 namespace Updaemon.Common.Utilities
@@ -68,6 +70,40 @@ namespace Updaemon.Common.Utilities
                 EnsureSuccess(repository);
                 return null;
             }
+        }
+
+        /// <summary>
+        /// Every release of a repository, drafts and prereleases included, newest first as GitHub lists them:
+        /// each page of the listing read as <paramref name="releases"/> describes, following its <c>Link</c>
+        /// header to the next.
+        /// </summary>
+        /// <param name="releases">How one page, a JSON array of releases, is read.</param>
+        /// <exception cref="CredentialNeededException">The repository was not found without a token, the token was rejected, or the rate limit is used up.</exception>
+        /// <exception cref="InvalidOperationException">The repository was not found with a token.</exception>
+        /// <exception cref="HttpRequestException">Any other failure.</exception>
+        public static async Task<IReadOnlyList<T>> GetReleasesAsync<T>(HttpClient httpClient, string owner, string repo, string? token, JsonTypeInfo<T[]> releases, CancellationToken cancellationToken)
+        {
+            List<T> all = new List<T>();
+            Uri? page = new Uri($"https://api.github.com/repos/{owner}/{repo}/releases?per_page=100");
+            while (page != null)
+            {
+                using (HttpResponseMessage response = await SendAsync(httpClient, page, token, cancellationToken))
+                {
+                    // Unlike a single release, the listing has no release to be missing: a 404 is the repository's.
+                    if (response.StatusCode == HttpStatusCode.NotFound)
+                    {
+                        throw RepositoryNotFound(owner, repo, HasToken(token));
+                    }
+
+                    EnsureSuccess(response);
+                    string json = await response.Content.ReadAsStringAsync(cancellationToken);
+                    all.AddRange(JsonSerializer.Deserialize(json, releases)
+                        ?? throw new InvalidOperationException($"GitHub listed no releases for {owner}/{repo}."));
+                    page = NextPage(response);
+                }
+            }
+
+            return all;
         }
 
         /// <summary>A release asset's bytes, by its API address (as a private repository needs) or its download address.</summary>
@@ -150,6 +186,29 @@ namespace Updaemon.Common.Utilities
                 response.Dispose();
                 throw;
             }
+        }
+
+        /// <summary>The address in the <c>Link</c> header marked <c>rel="next"</c>; null on the last page.</summary>
+        private static Uri? NextPage(HttpResponseMessage response)
+        {
+            if (!response.Headers.TryGetValues("Link", out IEnumerable<string>? values))
+            {
+                return null;
+            }
+
+            // <https://api.github.com/...&page=2>; rel="next", <https://api.github.com/...&page=5>; rel="last"
+            foreach (string link in values.SelectMany(value => value.Split(',')))
+            {
+                string[] parts = link.Split(';');
+                string address = parts[0].Trim();
+                if (address.StartsWith('<') && address.EndsWith('>')
+                    && parts.Skip(1).Any(parameter => parameter.Trim() == "rel=\"next\""))
+                {
+                    return new Uri(address[1..^1]);
+                }
+            }
+
+            return null;
         }
 
         private static string? Header(HttpResponseMessage response, string name)

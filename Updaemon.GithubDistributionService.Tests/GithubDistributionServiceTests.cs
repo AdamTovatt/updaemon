@@ -84,48 +84,6 @@ namespace Updaemon.GithubDistributionService.Tests
         }
 
         [Fact]
-        public async Task GetLatestVersionAsync_WithLeadingSlash_HandlesGracefully()
-        {
-            IGithubApiClient apiClient = Substitute.For<IGithubApiClient>();
-            IVersionParser versionParser = Substitute.For<IVersionParser>();
-            IDownloadPostProcessor postProcessor = Substitute.For<IDownloadPostProcessor>();
-            GithubRelease release = new GithubRelease
-            {
-                TagName = "v1.2.3",
-                Assets = new[] { new GithubAsset { Name = "app.zip", BrowserDownloadUrl = "https://example.com/app.zip" } },
-            };
-            apiClient.GetLatestReleaseAsync("owner", "repo", null, Arg.Any<CancellationToken>())
-                .Returns(release);
-            versionParser.Parse("v1.2.3").Returns(new Version(1, 2, 3));
-            GithubDistributionService service = new GithubDistributionService(apiClient, versionParser, postProcessor);
-
-            Version? result = await service.GetLatestVersionAsync("/owner/repo");
-
-            Assert.NotNull(result);
-        }
-
-        [Fact]
-        public async Task GetLatestVersionAsync_WithTrailingSlash_HandlesGracefully()
-        {
-            IGithubApiClient apiClient = Substitute.For<IGithubApiClient>();
-            IVersionParser versionParser = Substitute.For<IVersionParser>();
-            IDownloadPostProcessor postProcessor = Substitute.For<IDownloadPostProcessor>();
-            GithubRelease release = new GithubRelease
-            {
-                TagName = "v1.2.3",
-                Assets = new[] { new GithubAsset { Name = "app.zip", BrowserDownloadUrl = "https://example.com/app.zip" } },
-            };
-            apiClient.GetLatestReleaseAsync("owner", "repo", null, Arg.Any<CancellationToken>())
-                .Returns(release);
-            versionParser.Parse("v1.2.3").Returns(new Version(1, 2, 3));
-            GithubDistributionService service = new GithubDistributionService(apiClient, versionParser, postProcessor);
-
-            Version? result = await service.GetLatestVersionAsync("owner/repo/");
-
-            Assert.NotNull(result);
-        }
-
-        [Fact]
         public async Task GetLatestVersionAsync_NoReleaseFound_ReturnsNull()
         {
             IGithubApiClient apiClient = Substitute.For<IGithubApiClient>();
@@ -158,6 +116,7 @@ namespace Updaemon.GithubDistributionService.Tests
             };
             apiClient.GetLatestReleaseAsync("owner", "repo", null, Arg.Any<CancellationToken>())
                 .Returns(release);
+            versionParser.Parse("v1.2.3").Returns(new Version(1, 2, 3));
             GithubDistributionService service = new GithubDistributionService(apiClient, versionParser, postProcessor);
             string targetPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
 
@@ -189,6 +148,7 @@ namespace Updaemon.GithubDistributionService.Tests
             };
             apiClient.GetLatestReleaseAsync("owner", "repo", null, Arg.Any<CancellationToken>())
                 .Returns(release);
+            versionParser.Parse("v0.1.1").Returns(new Version(0, 1, 1));
             GithubDistributionService service = new GithubDistributionService(apiClient, versionParser, postProcessor);
 
             InvalidOperationException exception = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -203,15 +163,59 @@ namespace Updaemon.GithubDistributionService.Tests
         }
 
         [Fact]
-        public async Task GetLatestVersionAsync_RemoteWithoutRepo_SaysWhatFormIsExpected()
+        public async Task GetLatestVersionAsync_RemoteWithoutRepo_IsRefused()
         {
             GithubDistributionService service = new GithubDistributionService(
                 Substitute.For<IGithubApiClient>(), Substitute.For<IVersionParser>(), Substitute.For<IDownloadPostProcessor>());
 
-            ArgumentException exception = await Assert.ThrowsAsync<ArgumentException>(
-                () => service.GetLatestVersionAsync("mineru-host"));
+            // What the message says is GithubRemoteTests'.
+            await Assert.ThrowsAsync<ArgumentException>(() => service.GetLatestVersionAsync("mineru-host"));
+        }
 
-            Assert.Equal("Invalid GitHub remote 'mineru-host': expected owner/repo or owner/repo/<pattern>.", exception.Message);
+        [Fact]
+        public async Task DownloadVersionAsync_LatestMovedOn_FailsNamingBoth()
+        {
+            IGithubApiClient apiClient = Substitute.For<IGithubApiClient>();
+            apiClient.GetLatestReleaseAsync("owner", "repo", null, Arg.Any<CancellationToken>())
+                .Returns(new GithubRelease { TagName = "v1.3.0" });
+            GithubDistributionService service = new GithubDistributionService(apiClient, new VersionParser(), Substitute.For<IDownloadPostProcessor>());
+
+            InvalidOperationException exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => service.DownloadVersionAsync("owner/repo", new Version(1, 2, 3), "linux-arm64", "/tmp/test"));
+
+            Assert.Equal("The latest release of owner/repo is now v1.3.0, not version 1.2.3.", exception.Message);
+            await apiClient.DidNotReceiveWithAnyArgs().DownloadReleaseAssetAsync(default!, default!, default, default!, default);
+        }
+
+        [Fact]
+        public async Task DownloadVersionAsync_NoRelease_FailsNamingTheVersion()
+        {
+            IGithubApiClient apiClient = Substitute.For<IGithubApiClient>();
+            apiClient.GetLatestReleaseAsync("owner", "repo", null, Arg.Any<CancellationToken>())
+                .Returns((GithubRelease?)null);
+            GithubDistributionService service = new GithubDistributionService(apiClient, new VersionParser(), Substitute.For<IDownloadPostProcessor>());
+
+            InvalidOperationException exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => service.DownloadVersionAsync("owner/repo", new Version(1, 2, 3), "linux-arm64", "/tmp/test"));
+
+            Assert.Equal("owner/repo has no release of version 1.2.3.", exception.Message);
+        }
+
+        [Fact]
+        public async Task CheckAndDownload_ReadTheLatestReleaseAndNeverTheListing()
+        {
+            IGithubApiClient apiClient = Substitute.For<IGithubApiClient>();
+            apiClient.GetLatestReleaseAsync("owner", "repo", null, Arg.Any<CancellationToken>())
+                .Returns(new GithubRelease { TagName = "v1.2.3", Assets = new[] { new GithubAsset { Id = 5, Name = "app-linux-arm64.zip" } } });
+            GithubDistributionService service = new GithubDistributionService(apiClient, new VersionParser(), Substitute.For<IDownloadPostProcessor>());
+            string targetPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+
+            Version? version = await service.GetLatestVersionAsync("owner/repo");
+            await service.DownloadVersionAsync("owner/repo", version!, "linux-arm64", targetPath);
+
+            Assert.Equal(new Version(1, 2, 3), version);
+            await apiClient.Received(1).DownloadReleaseAssetAsync(Arg.Is("owner"), Arg.Is("repo"), 5, Arg.Any<string>(), Arg.Is<string?>(token => token == null), Arg.Any<CancellationToken>());
+            await apiClient.DidNotReceiveWithAnyArgs().GetReleasesAsync(default!, default!, default);
         }
 
         [Fact]
