@@ -7,8 +7,7 @@ using Updaemon.Tests.Helpers;
 namespace Updaemon.Tests.Services
 {
     /// <summary>
-    /// The parts of <see cref="LinuxTimerManager"/> that need no systemctl: the generated units and
-    /// reading the interval back.
+    /// <see cref="LinuxTimerManager"/> without systemctl, which <see cref="FakeSystemctl"/> stands in for.
     /// </summary>
     public class LinuxTimerManagerTests
     {
@@ -21,18 +20,71 @@ namespace Updaemon.Tests.Services
 
             string unit = LinuxTimerManager.BuildServiceUnit(scope.UpdaemonCommandPath);
 
-            Assert.Contains($"ExecStart=\"{scope.BinDirectory}/updaemon\" update --timer\n", unit);
+            Assert.Contains($"ExecStart=\"{scope.BinDirectory}/updaemon\" update --timer --if-due\n", unit);
         }
 
         [Theory]
-        [InlineData(30, "*:*:0/30")]
-        [InlineData(300, "*:0/5:00")]
-        [InlineData(7200, "0/2:00:00")]
-        public void BuildTimerUnit_ConvertsTheIntervalToACalendarExpression(int seconds, string expected)
+        [InlineData("30s", "30s", "1500ms")]
+        [InlineData("45m", "45m", "30000ms")]
+        [InlineData("7h", "7h", "30000ms")]
+        [InlineData("24h", "1d", "30000ms")]
+        public void BuildTimerUnit_CountsTheIntervalFromTheLastRun(string interval, string expected, string accuracy)
         {
-            string unit = LinuxTimerManager.BuildTimerUnit(TimeSpan.FromSeconds(seconds));
+            string unit = LinuxTimerManager.BuildTimerUnit(TimerInterval.Parse(interval)!.Value);
 
-            Assert.Contains($"OnCalendar={expected}\n", unit);
+            string[] timerSection = unit.Split('\n').SkipWhile(line => line != "[Timer]").Skip(1).TakeWhile(line => !line.StartsWith('[')).ToArray();
+            Assert.Equal(
+                new[] { $"AccuracySec={accuracy}", "OnActiveSec=5m", $"OnUnitActiveSec={expected}" },
+                timerSection.Where(line => line.Length > 0).Order(StringComparer.Ordinal));
+        }
+
+        [Theory]
+        [InlineData("30s")]
+        [InlineData("45m")]
+        [InlineData("7h")]
+        [InlineData("24h")]
+        [InlineData("1d")]
+        public void ReadInterval_ReadsBackWhatBuildTimerUnitWrote(string interval)
+        {
+            TimeSpan parsed = TimerInterval.Parse(interval)!.Value;
+
+            Assert.Equal(parsed, LinuxTimerManager.ReadInterval(LinuxTimerManager.BuildTimerUnit(parsed)));
+        }
+
+        [SkippableTheory]
+        [InlineData("30s")]
+        [InlineData("45m")]
+        [InlineData("7h")]
+        [InlineData("24h")]
+        [InlineData("1d")]
+        public async Task BuildTimerUnit_IsAcceptedBySystemd(string interval)
+        {
+            ProcessRunner.Result result = await VerifyAsync(LinuxTimerManager.BuildTimerUnit(TimerInterval.Parse(interval)!.Value));
+
+            Assert.True(result.Success, result.StdErr);
+            Assert.DoesNotContain("updaemon.timer", result.StdErr);
+        }
+
+        /// <summary>The check above means nothing if systemd-analyze lets through what issue #31 reported.</summary>
+        [SkippableFact]
+        public async Task SystemdAnalyze_RefusesAnHourOf24()
+        {
+            Assert.False((await VerifyAsync(ZeroXTimerUnit.Replace("0/1:", "0/24:"))).Success);
+        }
+
+        /// <summary>Checks the timer unit, with the service it starts, in a directory of its own. Skips the test where there is no systemd-analyze.</summary>
+        private static async Task<ProcessRunner.Result> VerifyAsync(string timerUnit)
+        {
+            string[] path = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(':');
+            Skip.IfNot(path.Any(directory => File.Exists(Path.Combine(directory, "systemd-analyze"))), "There is no systemd-analyze here.");
+
+            using (TempFileHelper temp = new TempFileHelper())
+            {
+                string timerPath = Path.Combine(temp.TempDirectory, "updaemon.timer");
+                await File.WriteAllTextAsync(timerPath, timerUnit);
+                await File.WriteAllTextAsync(Path.Combine(temp.TempDirectory, "updaemon.service"), LinuxTimerManager.BuildServiceUnit("/bin/true"));
+                return await ProcessRunner.RunAsync("systemd-analyze", ["verify", timerPath], CancellationToken.None);
+            }
         }
 
         [Fact]
@@ -72,12 +124,14 @@ namespace Updaemon.Tests.Services
             Assert.Null(timer.Interval);
         }
 
-        [Fact]
-        public void ZeroXTimerFrom_ThisUpdaemonsOwn_IsLeftAlone()
+        [Theory]
+        [InlineData(" --timer")]
+        [InlineData(" --timer --if-due")]
+        public void ZeroXTimerFrom_ThisUpdaemonsOwn_IsLeftAlone(string options)
         {
             UpdaemonScope scope = TestScope.Create("/t", isSystem: true);
 
-            Assert.Null(new LinuxTimerManager(scope).ZeroXTimerFrom(enabled: true, ZeroXTimerUnit, LinuxTimerManager.BuildServiceUnit(scope.UpdaemonCommandPath)));
+            Assert.Null(new LinuxTimerManager(scope).ZeroXTimerFrom(enabled: true, ZeroXTimerUnit, ZeroXServiceUnit.Replace(" update\n", $" update{options}\n")));
         }
 
         [Fact]
@@ -107,12 +161,294 @@ namespace Updaemon.Tests.Services
         }
 
         [Theory]
-        [InlineData(30)]
-        [InlineData(300)]
-        [InlineData(7200)]
-        public void ReadInterval_ReadsBackWhatBuildTimerUnitWrote(int seconds)
+        [InlineData("*:*:0/30", 30)]
+        [InlineData("*:0/5:00", 300)]
+        [InlineData("0/2:00:00", 7200)]
+        [InlineData("0/24:00:00", 86400)]
+        public void ReadInterval_ReadsTheCalendarLineOfEarlierVersions(string calendar, int expectedSeconds)
         {
-            Assert.Equal(TimeSpan.FromSeconds(seconds), LinuxTimerManager.ReadInterval(LinuxTimerManager.BuildTimerUnit(TimeSpan.FromSeconds(seconds))));
+            Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), LinuxTimerManager.ReadInterval(ZeroXTimerUnit.Replace("0/1:00:00", calendar)));
+        }
+
+        [Fact]
+        public void ReadInterval_EditedByHandIntoWhatUpdaemonDoesNotWrite_IsUnknown()
+        {
+            string unit = LinuxTimerManager.BuildTimerUnit(TimeSpan.FromHours(1));
+
+            Assert.Null(LinuxTimerManager.ReadInterval(unit.Replace("OnUnitActiveSec=1h", "OnUnitActiveSec=1h 30min")));
+        }
+
+        /// <summary>
+        /// Answers systemctl for the scope's timer unit as systemd would, and refuses to start the timer while
+        /// its unit holds <see cref="Refused"/>.
+        /// </summary>
+        private sealed class FakeSystemctl
+        {
+            private readonly UpdaemonScope _scope;
+            private readonly string _timerPath;
+
+            /// <summary>What a daemon-reload last read, not what is on disk.</summary>
+            private string? _loaded;
+
+            public FakeSystemctl(UpdaemonScope scope)
+            {
+                _scope = scope;
+                _timerPath = BothUnits(scope)[0];
+                Directory.CreateDirectory(scope.UnitDirectory);
+                Manager = new LinuxTimerManager(scope) { Systemctl = new Systemctl(scope) { Process = RunAsync } };
+            }
+
+            public LinuxTimerManager Manager { get; }
+
+            public bool IsEnabled { get; set; }
+
+            /// <summary>The unit the timer runs with; null while it is stopped.</summary>
+            public string? Running { get; set; }
+
+            public string? Refused { get; set; }
+
+            /// <summary>Verbs that fail the next time, changing nothing.</summary>
+            public HashSet<string> FailOnce { get; } = new HashSet<string>();
+
+            /// <summary>Run before each verb is answered.</summary>
+            public Action<string>? OnVerb { get; set; }
+
+            private Task<ProcessRunner.Result> RunAsync(ProcessInvocation invocation, CancellationToken cancellationToken)
+            {
+                Assert.Equal("systemctl", invocation.Command);
+                Assert.Equal(_scope.SystemdScopeArguments, invocation.Arguments.TakeWhile(argument => argument == "--user"));
+                string[] rest = invocation.Arguments.Skip(_scope.SystemdScopeArguments.Count()).ToArray();
+                if (rest[0] != "daemon-reload")
+                {
+                    Assert.Equal("updaemon.timer", rest[^1]);
+                }
+
+                OnVerb?.Invoke(rest[0]);
+                cancellationToken.ThrowIfCancellationRequested();
+                return Task.FromResult(FailOnce.Remove(rest[0]) ? Failed($"{rest[0]} was refused.") : Answer(rest[0]));
+            }
+
+            private static ProcessRunner.Result Failed(string error) => new ProcessRunner.Result(1, string.Empty, error + "\n");
+
+            private static ProcessRunner.Result Said(string output) => new ProcessRunner.Result(0, output + "\n", string.Empty);
+
+            private ProcessRunner.Result Answer(string verb)
+            {
+                bool exists = File.Exists(_timerPath);
+                switch (verb)
+                {
+                    case "daemon-reload":
+                        _loaded = exists ? File.ReadAllText(_timerPath) : null;
+                        break;
+                    case "is-enabled":
+                        return new ProcessRunner.Result(exists && IsEnabled ? 0 : 1, !exists ? "not-found" : IsEnabled ? "enabled" : "disabled", string.Empty);
+                    case "show":
+                        return Said($"ActiveState={(Running == null ? "inactive" : "active")}");
+                    case "enable" or "disable" when !exists:
+                        return Failed("Unit file updaemon.timer does not exist.");
+                    case "enable" or "disable":
+                        IsEnabled = verb == "enable";
+                        break;
+                    case "stop" when _loaded == null && Running == null:
+                        return Failed("Unit updaemon.timer not loaded.");
+                    case "stop":
+                        Running = null;
+                        break;
+                    case "restart" when _loaded == null || (Refused != null && _loaded.Contains(Refused)):
+                        return Failed("Unit updaemon.timer has a bad unit file setting.");
+                    case "restart":
+                        Running = _loaded;
+                        break;
+                    default:
+                        throw new InvalidOperationException($"Unexpected systemctl {verb}.");
+                }
+
+                return Said(string.Empty);
+            }
+        }
+
+        [Fact]
+        public async Task SetTimerAsync_ReplacingATimer_RunsTheNewOne()
+        {
+            using (TempFileHelper temp = new TempFileHelper())
+            {
+                UpdaemonScope scope = TestScope.Create(temp.TempDirectory);
+                FakeSystemctl systemctl = new FakeSystemctl(scope);
+
+                await systemctl.Manager.SetTimerAsync(TimeSpan.FromHours(1), new ReachableServiceManager());
+                await systemctl.Manager.SetTimerAsync(TimeSpan.FromDays(1), new ReachableServiceManager());
+
+                Assert.True(systemctl.IsEnabled);
+                Assert.Equal(LinuxTimerManager.BuildTimerUnit(TimeSpan.FromDays(1)), systemctl.Running);
+            }
+        }
+
+        [Fact]
+        public async Task SetTimerAsync_NewTimerDoesNotStart_RunsThePreviousOneAsItWas()
+        {
+            using (TempFileHelper temp = new TempFileHelper())
+            {
+                UpdaemonScope scope = TestScope.Create(temp.TempDirectory, isSystem: true);
+                FakeSystemctl systemctl = new FakeSystemctl(scope) { Refused = "OnUnitActiveSec=1d" };
+                await systemctl.Manager.SetTimerAsync(TimeSpan.FromHours(1), new ReachableServiceManager());
+                // A service unit an earlier version wrote comes back too.
+                await File.WriteAllTextAsync(BothUnits(scope)[1], ZeroXServiceUnit);
+
+                InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(
+                    () => systemctl.Manager.SetTimerAsync(TimeSpan.FromDays(1), new ReachableServiceManager()));
+
+                Assert.Equal(
+                    "systemctl restart updaemon.timer failed (exit 1): Unit updaemon.timer has a bad unit file setting. The update timer is back as it was.",
+                    ex.Message);
+                Assert.Equal(new TimerState.On(TimeSpan.FromHours(1)), await TimerState.ReadAsync(systemctl.Manager, CancellationToken.None));
+                Assert.Equal(LinuxTimerManager.BuildTimerUnit(TimeSpan.FromHours(1)), systemctl.Running);
+                Assert.Equal(ZeroXServiceUnit, await File.ReadAllTextAsync(BothUnits(scope)[1]));
+            }
+        }
+
+        [Fact]
+        public async Task SetTimerAsync_FirstTimerDoesNotStart_LeavesNone()
+        {
+            using (TempFileHelper temp = new TempFileHelper())
+            {
+                UpdaemonScope scope = TestScope.Create(temp.TempDirectory, isSystem: true);
+                FakeSystemctl systemctl = new FakeSystemctl(scope) { Refused = "OnUnitActiveSec=1d" };
+
+                InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(
+                    () => systemctl.Manager.SetTimerAsync(TimeSpan.FromDays(1), new ReachableServiceManager()));
+
+                Assert.EndsWith("has a bad unit file setting. The update timer is off, as before.", ex.Message);
+                Assert.Equal(new TimerState.Off(), await TimerState.ReadAsync(systemctl.Manager, CancellationToken.None));
+                Assert.Null(systemctl.Running);
+                Assert.All(BothUnits(scope), unit => Assert.False(File.Exists(unit)));
+            }
+        }
+
+        /// <summary>What was changed by then differs: the units only, or also what systemd loaded and enabled.</summary>
+        [Theory]
+        [InlineData("daemon-reload", true)]
+        [InlineData("enable", true)]
+        [InlineData("restart", true)]
+        [InlineData("daemon-reload", false)]
+        [InlineData("enable", false)]
+        [InlineData("restart", false)]
+        public async Task SetTimerAsync_AnyStepFails_LeavesTheTimerAsItWas(string verb, bool hadTimer)
+        {
+            using (TempFileHelper temp = new TempFileHelper())
+            {
+                UpdaemonScope scope = TestScope.Create(temp.TempDirectory);
+                FakeSystemctl systemctl = new FakeSystemctl(scope);
+                if (hadTimer)
+                {
+                    await systemctl.Manager.SetTimerAsync(TimeSpan.FromHours(1), new ReachableServiceManager());
+                }
+
+                string? before = systemctl.Running;
+                systemctl.FailOnce.Add(verb);
+
+                InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(
+                    () => systemctl.Manager.SetTimerAsync(TimeSpan.FromDays(1), new ReachableServiceManager()));
+
+                Assert.EndsWith(hadTimer ? $"{verb} was refused. The update timer is back as it was." : $"{verb} was refused. The update timer is off, as before.", ex.Message);
+                Assert.Equal(before, systemctl.Running);
+                Assert.Equal(hadTimer, await systemctl.Manager.IsTimerEnabledAsync());
+                Assert.Equal(before, File.Exists(BothUnits(scope)[0]) ? await File.ReadAllTextAsync(BothUnits(scope)[0]) : null);
+            }
+        }
+
+        [Theory]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(false, false)]
+        public async Task SetTimerAsync_Fails_PutsBackWhetherItWasEnabledAndWhetherItRan(bool enabled, bool running)
+        {
+            using (TempFileHelper temp = new TempFileHelper())
+            {
+                UpdaemonScope scope = TestScope.Create(temp.TempDirectory, isSystem: true);
+                FakeSystemctl systemctl = new FakeSystemctl(scope) { Refused = "OnUnitActiveSec=1d" };
+                await File.WriteAllTextAsync(BothUnits(scope)[0], ZeroXTimerUnit);
+                systemctl.IsEnabled = enabled;
+                systemctl.Running = running ? ZeroXTimerUnit : null;
+
+                await Assert.ThrowsAsync<InvalidOperationException>(
+                    () => systemctl.Manager.SetTimerAsync(TimeSpan.FromDays(1), new ReachableServiceManager()));
+
+                Assert.Equal(enabled, systemctl.IsEnabled);
+                Assert.Equal(running ? ZeroXTimerUnit : null, systemctl.Running);
+                Assert.Equal(ZeroXTimerUnit, await File.ReadAllTextAsync(BothUnits(scope)[0]));
+            }
+        }
+
+        [Fact]
+        public async Task SetTimerAsync_Cancelled_PutsThePreviousTimerBackAndIsStillCancelled()
+        {
+            using (TempFileHelper temp = new TempFileHelper())
+            using (CancellationTokenSource cancellation = new CancellationTokenSource())
+            {
+                UpdaemonScope scope = TestScope.Create(temp.TempDirectory);
+                FakeSystemctl systemctl = new FakeSystemctl(scope);
+                await systemctl.Manager.SetTimerAsync(TimeSpan.FromHours(1), new ReachableServiceManager());
+                systemctl.OnVerb = verb =>
+                {
+                    if (verb == "restart")
+                    {
+                        cancellation.Cancel();
+                    }
+                };
+
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                    () => systemctl.Manager.SetTimerAsync(TimeSpan.FromDays(1), new ReachableServiceManager(), cancellation.Token));
+
+                Assert.True(systemctl.IsEnabled);
+                Assert.Equal(LinuxTimerManager.BuildTimerUnit(TimeSpan.FromHours(1)), systemctl.Running);
+                Assert.Equal(systemctl.Running, await File.ReadAllTextAsync(BothUnits(scope)[0]));
+            }
+        }
+
+        [Theory]
+        [InlineData("stop", "The update timer could not be stopped: stop was refused.")]
+        [InlineData("disable", "The update timer could not be disabled: disable was refused.")]
+        public async Task RemoveTimerAsync_TimerStaysOn_FailsAndKeepsItsUnits(string verb, string expected)
+        {
+            using (TempFileHelper temp = new TempFileHelper())
+            {
+                UpdaemonScope scope = TestScope.Create(temp.TempDirectory);
+                FakeSystemctl systemctl = new FakeSystemctl(scope);
+                await systemctl.Manager.SetTimerAsync(TimeSpan.FromHours(1), new ReachableServiceManager());
+                systemctl.FailOnce.Add(verb);
+
+                InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(
+                    () => systemctl.Manager.RemoveTimerAsync(new ReachableServiceManager()));
+
+                Assert.Equal(expected, ex.Message);
+                Assert.All(BothUnits(scope), unit => Assert.True(File.Exists(unit)));
+            }
+        }
+
+        [Fact]
+        public async Task RemoveTimerAsync_NoTimer_IsQuiet()
+        {
+            using (TempFileHelper temp = new TempFileHelper())
+            {
+                await new FakeSystemctl(TestScope.Create(temp.TempDirectory)).Manager.RemoveTimerAsync(new ReachableServiceManager());
+            }
+        }
+
+        [Fact]
+        public async Task SetTimerAsync_ThePreviousTimerDoesNotStartEither_SaysBoth()
+        {
+            using (TempFileHelper temp = new TempFileHelper())
+            {
+                UpdaemonScope scope = TestScope.Create(temp.TempDirectory, isSystem: true);
+                FakeSystemctl systemctl = new FakeSystemctl(scope);
+                await systemctl.Manager.SetTimerAsync(TimeSpan.FromHours(1), new ReachableServiceManager());
+                systemctl.Refused = "[Timer]";
+
+                InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(
+                    () => systemctl.Manager.SetTimerAsync(TimeSpan.FromDays(1), new ReachableServiceManager()));
+
+                Assert.Contains("bad unit file setting. Putting back the update timer as it was failed too: systemctl restart", ex.Message);
+            }
         }
 
         [Fact]

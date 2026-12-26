@@ -12,72 +12,45 @@ namespace Updaemon.Services
     public class LinuxServiceManager : IServiceManager
     {
         private readonly UpdaemonScope _scope;
+        private readonly Systemctl _systemctl;
 
         public LinuxServiceManager(UpdaemonScope scope)
         {
             _scope = scope;
+            _systemctl = new Systemctl(scope);
         }
 
         public Task StartServiceAsync(string serviceName, CancellationToken cancellationToken = default)
-            => SystemctlAsync(cancellationToken, "start", serviceName);
+            => _systemctl.RunAndCheckAsync(cancellationToken, "start", serviceName);
 
         public Task StopServiceAsync(string serviceName, CancellationToken cancellationToken = default)
-            => SystemctlAsync(cancellationToken, "stop", serviceName);
+            => _systemctl.RunAndCheckAsync(cancellationToken, "stop", serviceName);
 
         public async Task RestartServiceAsync(string serviceName, CancellationToken cancellationToken = default)
         {
             // A unit that crashed too often in a row is failed and refuses to start until this clears it.
-            await ProcessRunner.RunAsync("systemctl", Arguments("reset-failed", serviceName), cancellationToken);
-            await SystemctlAsync(cancellationToken, "restart", serviceName);
+            await _systemctl.RunAsync(cancellationToken, "reset-failed", serviceName);
+            await _systemctl.RunAndCheckAsync(cancellationToken, "restart", serviceName);
         }
 
         public async Task<bool> IsEnabledAsync(string serviceName, CancellationToken cancellationToken = default)
         {
-            return await IsUnitEnabledAsync(_scope, serviceName + ".service", cancellationToken)
-                ?? throw new InvalidOperationException($"systemd has no unit {serviceName}.service.");
-        }
-
-        /// <summary>
-        /// Whether systemd starts <paramref name="unit"/> by itself; null when it has no such unit. Throws
-        /// when systemctl cannot tell, as without a reachable manager: reading that as disabled would skip
-        /// a restart in silence.
-        /// </summary>
-        internal static async Task<bool?> IsUnitEnabledAsync(UpdaemonScope scope, string unit, CancellationToken cancellationToken)
-        {
-            ProcessRunner.Result result = await ProcessRunner.RunAsync("systemctl", [.. scope.SystemdScopeArguments, "is-enabled", unit], cancellationToken);
-            return ReadIsEnabled(unit, result);
-        }
-
-        /// <summary>Reads <c>systemctl is-enabled</c>, as <see cref="IsUnitEnabledAsync"/> describes.</summary>
-        internal static bool? ReadIsEnabled(string unit, ProcessRunner.Result result)
-        {
-            string state = result.StdOut.Trim();
-            return state switch
-            {
-                "enabled" or "enabled-runtime" => true,
-                "disabled" => false,
-                // Newer systemd says so; older ones only print the error.
-                "not-found" => null,
-                "" when result.StdErr.Contains("No such file or directory", StringComparison.Ordinal) => null,
-                _ => throw new InvalidOperationException($"'systemctl is-enabled {unit}' could not tell whether it is enabled: {$"{state} {result.StdErr}".Trim()}"),
-            };
+            string unit = serviceName + ".service";
+            return await _systemctl.IsEnabledAsync(unit, cancellationToken)
+                ?? throw new InvalidOperationException($"systemd has no unit {unit}.");
         }
 
         public Task EnableServiceAsync(string serviceName, CancellationToken cancellationToken = default)
-            => SystemctlAsync(cancellationToken, "enable", serviceName);
+            => _systemctl.RunAndCheckAsync(cancellationToken, "enable", serviceName);
 
         public Task DisableServiceAsync(string serviceName, CancellationToken cancellationToken = default)
-            => SystemctlAsync(cancellationToken, "disable", serviceName);
+            => _systemctl.RunAndCheckAsync(cancellationToken, "disable", serviceName);
 
         public Task DaemonReloadAsync(CancellationToken cancellationToken = default)
-            => SystemctlAsync(cancellationToken, "daemon-reload");
+            => _systemctl.RunAndCheckAsync(cancellationToken, "daemon-reload");
 
-        public async Task<ServiceState> GetStateAsync(string serviceName, CancellationToken cancellationToken = default)
-        {
-            ProcessRunner.Result result = await ProcessRunner.RunAndCheckAsync(
-                "systemctl", Arguments("show", "--property=ActiveState,NRestarts", serviceName), cancellationToken);
-            return ParseState(result.StdOut);
-        }
+        public Task<ServiceState> GetStateAsync(string serviceName, CancellationToken cancellationToken = default)
+            => _systemctl.GetStateAsync(serviceName, cancellationToken);
 
         public Task<int> ShowLogsAsync(string serviceName, bool follow, CancellationToken cancellationToken = default)
         {
@@ -113,7 +86,7 @@ namespace Updaemon.Services
             ProcessRunner.Result result;
             try
             {
-                result = await ProcessRunner.RunAsync("systemctl", Arguments("show-environment"), cancellationToken);
+                result = await _systemctl.RunAsync(cancellationToken, "show-environment");
             }
             catch (Win32Exception)
             {
@@ -155,20 +128,6 @@ namespace Updaemon.Services
             return [.. scope.SystemdScopeArguments, "--unit", serviceName, "--lines", "100", "--no-pager", .. (follow ? new[] { "--follow" } : Array.Empty<string>())];
         }
 
-        /// <summary>Reads the <c>KEY=value</c> lines of <c>systemctl show</c>.</summary>
-        internal static ServiceState ParseState(string output)
-        {
-            Dictionary<string, string> properties = output
-                .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                .Select(line => line.Split('=', 2))
-                .Where(parts => parts.Length == 2)
-                .ToDictionary(parts => parts[0], parts => parts[1].Trim());
-
-            return new ServiceState(
-                properties.GetValueOrDefault("ActiveState") == "active",
-                int.TryParse(properties.GetValueOrDefault("NRestarts"), out int restarts) ? restarts : 0);
-        }
-
         public async Task<bool> ServiceExistsAsync(string serviceName, CancellationToken cancellationToken = default)
         {
             if (File.Exists(_scope.GetUnitFilePath(serviceName)))
@@ -177,15 +136,8 @@ namespace Updaemon.Services
             }
 
             // 'systemctl cat' finds a unit in every directory systemd loads from (/etc, /run, /usr/lib, ...).
-            ProcessRunner.Result result = await ProcessRunner.RunAsync("systemctl", Arguments("cat", serviceName + ".service"), cancellationToken);
+            ProcessRunner.Result result = await _systemctl.RunAsync(cancellationToken, "cat", serviceName + ".service");
             return result.Success;
         }
-
-        private async Task SystemctlAsync(CancellationToken cancellationToken, params string[] verb)
-        {
-            await ProcessRunner.RunAndCheckAsync("systemctl", Arguments(verb), cancellationToken);
-        }
-
-        private string[] Arguments(params string[] verb) => [.. _scope.SystemdScopeArguments, .. verb];
     }
 }

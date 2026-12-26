@@ -135,7 +135,7 @@ namespace Updaemon.Commands
             if (parsedInterval == null)
             {
                 _outputWriter.WriteError($"Error: Invalid interval format '{interval}'");
-                _outputWriter.WriteLine("Supported formats: 30s, 5m, 1h");
+                _outputWriter.WriteLine("Supported formats: 30s, 5m, 1h, 1d");
                 return 1;
             }
 
@@ -159,6 +159,11 @@ namespace Updaemon.Commands
                   Manages the automatic update timer. Without arguments, shows the current
                   timer status. With an interval, sets the timer to run updates at that
                   interval. Use "-" to turn the timer off, which deletes its unit or plist.
+                  On Linux, the timer first checks 5 minutes after it starts: when it is set
+                  and at boot, or for your own timer when your user manager starts, which is
+                  at login unless lingering is on. It updates then only if the last update is
+                  about an interval old. If the timer cannot be started, updaemon tries to put
+                  the previous one back, and says so if that fails too.
                   With --keep, a timer that is set keeps its interval and one turned off
                   stays off; install.sh uses this.
 
@@ -166,6 +171,7 @@ namespace Updaemon.Commands
                   - 30s  (30 seconds)
                   - 5m   (5 minutes)
                   - 1h   (1 hour)
+                  - 1d   (1 day)
 
                 Examples:
                   updaemon timer          # Show current status

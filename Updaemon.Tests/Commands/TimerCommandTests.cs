@@ -159,6 +159,24 @@ namespace Updaemon.Tests.Commands
             Assert.True((await _config.LoadConfigAsync()).TimerTurnedOff);
         }
 
+        [Fact]
+        public async Task Set_InDays_SetsIt()
+        {
+            Assert.Equal(0, (await RunAsync("1d")).ExitCode);
+
+            Assert.Equal(TimeSpan.FromDays(1), _timer.LastSetInterval);
+        }
+
+        [Fact]
+        public async Task Set_UnknownUnit_ListsTheFormats()
+        {
+            (int exitCode, MockOutputWriter output) = await RunAsync("1w");
+
+            Assert.Equal(1, exitCode);
+            Assert.Equal(new[] { "Supported formats: 30s, 5m, 1h, 1d" }, output.Messages);
+            Assert.Empty(_timer.MethodCalls);
+        }
+
         [Theory]
         [InlineData("-", "--keep")]
         [InlineData("--keep")]

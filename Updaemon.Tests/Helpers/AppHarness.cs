@@ -221,7 +221,7 @@ namespace Updaemon.Tests.Helpers
 
         private ExtensionInstaller ExtensionInstaller() => new ExtensionInstaller(Config, Versions, Deployer, Preparer, Switcher, Check, Stager(), OtherScopeApps(), Scope, Output);
 
-        public UpdateCommand Update() => new UpdateCommand(Config, Preparer, AppUpdater(), GitHubPluginUpdater(), SelfUpdater(), RunLog, Output, Time);
+        public UpdateCommand Update() => new UpdateCommand(Config, Preparer, AppUpdater(), GitHubPluginUpdater(), SelfUpdater(), RunLog, Timer, Output, Time);
 
         private AppUpdater AppUpdater() => new AppUpdater(Sessions(), Versions, Deployer, Readiness, Switcher, Check, Output);
 
