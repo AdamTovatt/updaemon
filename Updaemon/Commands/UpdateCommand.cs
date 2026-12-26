@@ -16,6 +16,7 @@ namespace Updaemon.Commands
         private readonly GitHubPluginUpdater _gitHubPluginUpdater;
         private readonly SelfUpdater _selfUpdater;
         private readonly UpdateRunLog _runLog;
+        private readonly ITimerManager _timerManager;
         private readonly IOutputWriter _outputWriter;
         private readonly TimeProvider _time;
 
@@ -26,6 +27,7 @@ namespace Updaemon.Commands
             GitHubPluginUpdater gitHubPluginUpdater,
             SelfUpdater selfUpdater,
             UpdateRunLog runLog,
+            ITimerManager timerManager,
             IOutputWriter outputWriter,
             TimeProvider time)
         {
@@ -35,6 +37,7 @@ namespace Updaemon.Commands
             _gitHubPluginUpdater = gitHubPluginUpdater;
             _selfUpdater = selfUpdater;
             _runLog = runLog;
+            _timerManager = timerManager;
             _outputWriter = outputWriter;
             _time = time;
         }
@@ -49,10 +52,26 @@ namespace Updaemon.Commands
 
         public async Task<int> ExecuteAsync(string[] args, CancellationToken cancellationToken = default)
         {
-            ArgumentParser parser = new ArgumentParser(args, TimerRun.Option);
-            if (parser.GetUnknownFlags(TimerRun.Option) is [string unknown, ..])
+            DateTimeOffset startedAt = _time.GetUtcNow();
+            ArgumentParser parser = new ArgumentParser(args, TimerRun.Option, TimerRun.IfDueOption);
+            if (parser.GetUnknownFlags(TimerRun.Option, TimerRun.IfDueOption) is [string unknown, ..])
             {
                 return _outputWriter.FailUnknownOption(unknown);
+            }
+
+            if (parser.HasFlag(TimerRun.IfDueOption))
+            {
+                // Only a run of everything is recorded, so only that can be due.
+                if (parser.Positionals.Count > 0)
+                {
+                    return _outputWriter.FailUsage(this);
+                }
+
+                if (await FindWhyNotDueAsync(startedAt, cancellationToken) is string notDue)
+                {
+                    _outputWriter.WriteLine(notDue);
+                    return 0;
+                }
             }
 
             IReadOnlyList<string> names;
@@ -101,8 +120,35 @@ namespace Updaemon.Commands
                 failures.Report("updaemon", ex.Message);
             }
 
-            await RecordAsync(fullRun, parser.HasFlag(TimerRun.Option) ? UpdateStarter.Timer : UpdateStarter.Person, upToDate, failures, cancellationToken);
+            await RecordAsync(fullRun, startedAt, parser.HasFlag(TimerRun.Option) ? UpdateStarter.Timer : UpdateStarter.Person, upToDate, failures, cancellationToken);
             return failures.All.Count == 0 ? 0 : 1;
+        }
+
+        /// <summary>
+        /// Null when an update is due, which it also is when that cannot be told: without a timer whose
+        /// interval can be read, or a last run whose record can.
+        /// </summary>
+        private async Task<string?> FindWhyNotDueAsync(DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            if (await _timerManager.GetCurrentIntervalAsync(cancellationToken) is not TimeSpan interval)
+            {
+                return null;
+            }
+
+            UpdateRun? last;
+            try
+            {
+                last = await _runLog.LoadAsync(cancellationToken);
+            }
+            catch (InvalidOperationException)
+            {
+                // The run this lets through replaces the record.
+                return null;
+            }
+
+            return last == null || last.IsNextDue(interval, now)
+                ? null
+                : $"No update is due: the last one was less than {TimerInterval.Format(interval)} ago.";
         }
 
         /// <summary>All of them that can be changed; one that cannot is reported. Null when one is not installed, which is too.</summary>
@@ -135,13 +181,13 @@ namespace Updaemon.Commands
         /// failures of what is now up to date: they are fixed. A run that updated what it could is not failed
         /// for want of its record.
         /// </summary>
-        private async Task RecordAsync(bool fullRun, UpdateStarter startedBy, IReadOnlyList<string> upToDate, UpdateFailures failures, CancellationToken cancellationToken)
+        private async Task RecordAsync(bool fullRun, DateTimeOffset startedAt, UpdateStarter startedBy, IReadOnlyList<string> upToDate, UpdateFailures failures, CancellationToken cancellationToken)
         {
             try
             {
                 if (fullRun)
                 {
-                    await _runLog.SaveAsync(new UpdateRun(_time.GetUtcNow(), startedBy, failures.All), cancellationToken);
+                    await _runLog.SaveAsync(new UpdateRun(startedAt, _time.GetUtcNow(), startedBy, failures.All), cancellationToken);
                 }
                 else
                 {
@@ -207,6 +253,10 @@ namespace Updaemon.Commands
                   (the timer runs 'updaemon {string.Join(' ', TimerRun.Arguments)}'). Updating one app does not
                   replace that record, but clears from it the failures of what it updated.
                   So does removing an app or an extension.
+
+                  On Linux the timer adds {TimerRun.IfDueOption}, which does nothing until about one timer
+                  interval has passed since that last run started. Without a timer, it always
+                  updates. It is for the timer, and takes no app name.
 
                 Examples:
                   updaemon update

@@ -16,7 +16,7 @@ namespace Updaemon.Tests.Services
         [InlineData("", false, 0)]
         public void LinuxParseState_SystemctlShowOutput_ReadsStateAndRestarts(string output, bool isActive, int starts)
         {
-            Assert.Equal(new ServiceState(isActive, starts), LinuxServiceManager.ParseState(output));
+            Assert.Equal(new ServiceState(isActive, starts), Systemctl.ParseState(output));
         }
 
         [Theory]
@@ -56,7 +56,7 @@ namespace Updaemon.Tests.Services
         [InlineData(1, "", "Failed to get unit file state for app.service: No such file or directory\n", null)]
         public void LinuxReadIsEnabled_WhatSystemctlSays_IsRead(int exitCode, string stdOut, string stdErr, bool? enabled)
         {
-            Assert.Equal(enabled, LinuxServiceManager.ReadIsEnabled("app.service", new ProcessRunner.Result(exitCode, stdOut, stdErr)));
+            Assert.Equal(enabled, Systemctl.ReadIsEnabled("app.service", new ProcessRunner.Result(exitCode, stdOut, stdErr)));
         }
 
         [Theory]
@@ -66,7 +66,7 @@ namespace Updaemon.Tests.Services
         {
             // Read as disabled, it would skip a restart in silence.
             InvalidOperationException ex = Assert.Throws<InvalidOperationException>(
-                () => LinuxServiceManager.ReadIsEnabled("app.service", new ProcessRunner.Result(exitCode, stdOut, stdErr)));
+                () => Systemctl.ReadIsEnabled("app.service", new ProcessRunner.Result(exitCode, stdOut, stdErr)));
 
             Assert.Equal($"'systemctl is-enabled app.service' could not tell whether it is enabled: {said}", ex.Message);
         }

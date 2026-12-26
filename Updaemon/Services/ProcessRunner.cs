@@ -151,12 +151,18 @@ namespace Updaemon.Services
         /// </summary>
         public static async Task<Result> RunAndCheckAsync(string command, string[] arguments, CancellationToken cancellationToken)
         {
-            Result result = await RunAsync(command, arguments, cancellationToken);
+            ProcessInvocation invocation = new ProcessInvocation(command, arguments);
+            return Check(invocation, await RunAsync(invocation, cancellationToken));
+        }
+
+        /// <summary>The result of <paramref name="invocation"/>; throws as <see cref="RunAndCheckAsync"/> does when it failed.</summary>
+        internal static Result Check(ProcessInvocation invocation, Result result)
+        {
             if (!result.Success)
             {
-                string args = string.Join(' ', arguments);
+                string args = string.Join(' ', invocation.Arguments);
                 string detail = string.IsNullOrWhiteSpace(result.StdErr) ? result.StdOut : result.StdErr;
-                throw new InvalidOperationException($"{command} {args} failed (exit {result.ExitCode}): {detail.Trim()}");
+                throw new InvalidOperationException($"{invocation.Command} {args} failed (exit {result.ExitCode}): {detail.Trim()}");
             }
             return result;
         }

@@ -215,6 +215,7 @@ namespace Updaemon.Tests.Commands
 
                 UpdateRun run = (await h.RunLog.LoadAsync())!;
                 Assert.Equal(h.Time.GetUtcNow(), run.FinishedAt);
+                Assert.True(run.StartedAt <= run.FinishedAt);
                 Assert.Equal(startedBy, run.StartedBy);
                 const string oldManifest = "Invalid updaemon.json: it uses the old format ('executablePath'). Use 'executable' plus 'command' and/or 'service'; see PublishingWithUpdaemon.md.";
                 const string missingPlugin = "the plugin 'gone' is not installed and is not in the plugin registry (github). Install it with 'updaemon dist-install --as gone <url>'.";
@@ -576,8 +577,128 @@ namespace Updaemon.Tests.Commands
             }
         }
 
+        private static readonly string[] TimerArguments = [.. TimerRun.IfDueArguments.Skip(1)];
+
+        [Fact]
+        public async Task Update_IfDue_ARunOfAMinuteOnA5mTimer_UpdatesOnEveryTick()
+        {
+            using (AppHarness h = new AppHarness())
+            {
+                await h.InstallByteShelfAsync();
+                h.Timer.CurrentInterval = TimeSpan.FromMinutes(5);
+                string minuteLong = AppHarness.ByteShelfManifest.Replace("\"service\": {", "\"service\": { \"healthCheckSeconds\": 60,");
+
+                for (int tick = 1; tick <= 4; tick++)
+                {
+                    DateTimeOffset started = h.Time.GetUtcNow();
+                    Version release = new Version(1, tick, 0);
+                    h.AddRelease("owner/byteshelf", release.ToString(), minuteLong);
+
+                    Assert.Equal(0, await h.Update().ExecuteAsync(TimerArguments));
+
+                    Assert.Equal(release, await h.Versions.GetCurrentAsync(new AppName("byteshelf")));
+                    UpdateRun run = (await h.RunLog.LoadAsync())!;
+                    Assert.Equal(started, run.StartedAt);
+                    Assert.True(run.FinishedAt - started >= TimeSpan.FromMinutes(1));
+
+                    // The timer counts from the run's start.
+                    await Task.Delay(started + TimeSpan.FromMinutes(5) - h.Time.GetUtcNow(), h.Time);
+                }
+            }
+        }
+
+        /// <summary>The timer's interval, how long ago the last run started, and whether an update is due.</summary>
+        public static TheoryData<TimeSpan?, TimeSpan?, bool> DueCases => new TheoryData<TimeSpan?, TimeSpan?, bool>
+        {
+            { TimeSpan.FromDays(1), TimeSpan.FromHours(23), false },
+            { TimeSpan.FromDays(1), TimeSpan.FromDays(1) - TimeSpan.FromSeconds(61), false },
+            { TimeSpan.FromDays(1), TimeSpan.FromDays(1) - TimeSpan.FromSeconds(60), true },
+            { TimeSpan.FromDays(1), TimeSpan.FromDays(3), true },
+            { TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(26), false },
+            { TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(27), true },
+            // The clock was set back since.
+            { TimeSpan.FromDays(1), -TimeSpan.FromHours(1), true },
+            // Never updated, and no timer.
+            { TimeSpan.FromDays(1), null, true },
+            { null, TimeSpan.Zero, true },
+        };
+
+        [Theory]
+        [MemberData(nameof(DueCases))]
+        public async Task Update_IfDue_RunsOnlyWhenTheLastRunIsAnIntervalOld(TimeSpan? interval, TimeSpan? lastRunAge, bool due)
+        {
+            using (AppHarness h = new AppHarness())
+            {
+                await h.InstallByteShelfAsync();
+                h.AddRelease("owner/byteshelf", "1.1.0", AppHarness.ByteShelfManifest);
+                h.Timer.CurrentInterval = interval;
+                if (lastRunAge is TimeSpan age)
+                {
+                    DateTimeOffset last = h.Time.GetUtcNow() - age;
+                    await h.RunLog.SaveAsync(new UpdateRun(last, last + TimeSpan.FromSeconds(5), UpdateStarter.Person, new[] { new UpdateFailure("byteshelf", "no network") }));
+                }
+
+                string? before = lastRunAge == null ? null : await File.ReadAllTextAsync(h.Scope.LastUpdateFilePath);
+                h.Output.Clear();
+
+                Assert.Equal(0, await h.Update().ExecuteAsync(TimerArguments));
+
+                Assert.Equal(new Version(1, due ? 1 : 0, 0), await h.Versions.GetCurrentAsync(new AppName("byteshelf")));
+                if (!due)
+                {
+                    Assert.Equal(new[] { $"No update is due: the last one was less than {TimerInterval.Format(interval!.Value)} ago." }, h.Output.Messages);
+                    Assert.Equal(before, await File.ReadAllTextAsync(h.Scope.LastUpdateFilePath));
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData(4, false)]
+        [InlineData(5, true)]
+        public async Task Update_IfDue_RecordFromBeforeStartedAtWasKept_CountsFromItsFinish(int minutesAgo, bool due)
+        {
+            using (AppHarness h = new AppHarness())
+            {
+                await h.InstallByteShelfAsync();
+                h.AddRelease("owner/byteshelf", "1.1.0", AppHarness.ByteShelfManifest);
+                h.Timer.CurrentInterval = TimeSpan.FromMinutes(5);
+                string finishedAt = (h.Time.GetUtcNow() - TimeSpan.FromMinutes(minutesAgo)).ToString("O");
+                await WriteOldRecordAsync(h, finishedAt);
+                UpdateRun old = (await h.RunLog.LoadAsync())!;
+                Assert.Equal((null, UpdateStarter.Timer), (old.StartedAt, old.StartedBy));
+
+                Assert.Equal(0, await h.Update().ExecuteAsync(TimerArguments));
+
+                Assert.Equal(new Version(1, due ? 1 : 0, 0), await h.Versions.GetCurrentAsync(new AppName("byteshelf")));
+            }
+        }
+
+        [Fact]
+        public async Task Update_IfDue_RecordThatCannotBeRead_UpdatesAndReplacesIt()
+        {
+            using (AppHarness h = new AppHarness())
+            {
+                await h.InstallByteShelfAsync();
+                h.AddRelease("owner/byteshelf", "1.1.0", AppHarness.ByteShelfManifest);
+                h.Timer.CurrentInterval = TimeSpan.FromDays(1);
+                await File.WriteAllTextAsync(h.Scope.LastUpdateFilePath, "{");
+                DateTimeOffset started = h.Time.GetUtcNow();
+
+                Assert.Equal(0, await h.Update().ExecuteAsync(TimerArguments));
+
+                Assert.Equal(new Version(1, 1, 0), await h.Versions.GetCurrentAsync(new AppName("byteshelf")));
+                UpdateRun run = (await h.RunLog.LoadAsync())!;
+                Assert.Equal((started, h.Time.GetUtcNow(), UpdateStarter.Timer), (run.StartedAt, run.FinishedAt, run.StartedBy));
+                Assert.Empty(run.Failures);
+            }
+        }
+
+        private static Task WriteOldRecordAsync(AppHarness h, string finishedAt) =>
+            File.WriteAllTextAsync(h.Scope.LastUpdateFilePath, $$"""{ "finishedAt": "{{finishedAt}}", "startedBy": "Timer", "failures": [] }""");
+
         [Theory]
         [InlineData("Unknown option '--foo'", "--foo")]
+        [InlineData("Usage: updaemon update", "byteshelf", "--if-due")]
         [InlineData("Usage: updaemon update", "a", "b")]
         [InlineData("'missing' is not installed", "missing")]
         public async Task Update_InvalidArguments_Fail(string expectedError, params string[] args)

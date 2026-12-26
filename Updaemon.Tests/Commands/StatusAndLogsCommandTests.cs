@@ -22,7 +22,7 @@ namespace Updaemon.Tests.Commands
                 await h.SkipAsync("tool", new Version(2, 1, 0));
                 h.Timer.IsEnabled = true;
                 h.Timer.CurrentInterval = TimeSpan.FromHours(1);
-                await h.RunLog.SaveAsync(new UpdateRun(h.Time.GetUtcNow() - TimeSpan.FromMinutes(150), UpdateStarter.Timer, new[] { new UpdateFailure("tool", "checksum mismatch. 2.0.0 stays.") }));
+                await h.RunLog.SaveAsync(new UpdateRun(null, h.Time.GetUtcNow() - TimeSpan.FromMinutes(150), UpdateStarter.Timer, new[] { new UpdateFailure("tool", "checksum mismatch. 2.0.0 stays.") }));
                 h.Output.Clear();
 
                 int exitCode = await h.Status().ExecuteAsync(Array.Empty<string>());
@@ -48,10 +48,10 @@ namespace Updaemon.Tests.Commands
         public static TheoryData<UpdateRun?, string> Runs => new TheoryData<UpdateRun?, string>
         {
             { null, "never" },
-            { new UpdateRun(Now.AddSeconds(-30), UpdateStarter.Person, Array.Empty<UpdateFailure>()), "just now by hand, nothing failed" },
-            { new UpdateRun(Now.AddMinutes(-59), UpdateStarter.Timer, Array.Empty<UpdateFailure>()), "59m ago by the timer, nothing failed" },
+            { new UpdateRun(null, Now.AddSeconds(-30), UpdateStarter.Person, Array.Empty<UpdateFailure>()), "just now by hand, nothing failed" },
+            { new UpdateRun(null, Now.AddMinutes(-59), UpdateStarter.Timer, Array.Empty<UpdateFailure>()), "59m ago by the timer, nothing failed" },
             {
-                new UpdateRun(Now.AddDays(-3), UpdateStarter.Timer, new[]
+                new UpdateRun(null, Now.AddDays(-3), UpdateStarter.Timer, new[]
                 {
                     new UpdateFailure("byteshelf", "app.zip does not match its SHA-256 in SHA256SUMS; the download is corrupt."),
                     new UpdateFailure("updaemon", "updating to 1.2.0 failed: no space left on device. 1.1.0 stays."),

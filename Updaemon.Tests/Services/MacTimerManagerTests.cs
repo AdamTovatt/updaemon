@@ -49,6 +49,7 @@ namespace Updaemon.Tests.Services
         [Theory]
         [InlineData(45)]
         [InlineData(7200)]
+        [InlineData(86400)]
         public async Task GetCurrentIntervalAsync_ReadsThePlist(int seconds)
         {
             using TempFileHelper tempHelper = new TempFileHelper();

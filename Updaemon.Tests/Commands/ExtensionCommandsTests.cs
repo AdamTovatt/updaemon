@@ -503,7 +503,7 @@ namespace Updaemon.Tests.Commands
             using (AppHarness h = new AppHarness())
             {
                 await h.InstallHostWithImagesAsync();
-                await h.RunLog.SaveAsync(new UpdateRun(h.Time.GetUtcNow(), UpdateStarter.Timer, new[] { new UpdateFailure("shelf/images", "refused"), new UpdateFailure("shelf", "other") }));
+                await h.RunLog.SaveAsync(new UpdateRun(null, h.Time.GetUtcNow(), UpdateStarter.Timer, new[] { new UpdateFailure("shelf/images", "refused"), new UpdateFailure("shelf", "other") }));
                 IReadOnlyList<Version> atRestart = Array.Empty<Version>();
                 h.ServiceManager.OnRestart = () => atRestart = h.Versions.GetRetained(Images);
 
@@ -610,7 +610,7 @@ namespace Updaemon.Tests.Commands
             using (AppHarness h = new AppHarness())
             {
                 await h.InstallHostWithImagesAsync();
-                await h.RunLog.SaveAsync(new UpdateRun(h.Time.GetUtcNow(), UpdateStarter.Timer, new[] { new UpdateFailure("shelf/images", "refused") }));
+                await h.RunLog.SaveAsync(new UpdateRun(null, h.Time.GetUtcNow(), UpdateStarter.Timer, new[] { new UpdateFailure("shelf/images", "refused") }));
                 h.ServiceManager.RestartFailure = new InvalidOperationException("no restart today.");
 
                 Assert.Equal(1, await h.Remove().ExecuteAsync(new[] { "shelf/images" }));
@@ -700,7 +700,7 @@ namespace Updaemon.Tests.Commands
                 h.AddExtensionRelease("me/video", "1.0.0");
                 await h.Install().ExecuteAsync(new[] { "shelf/video", "--from", "github:me/video" });
                 UpdateFailure other = new UpdateFailure("other", "not this one");
-                await h.RunLog.SaveAsync(new UpdateRun(h.Time.GetUtcNow(), UpdateStarter.Timer, new[] { new UpdateFailure("shelf", "crashed"), new UpdateFailure("shelf/video", "refused"), other }));
+                await h.RunLog.SaveAsync(new UpdateRun(null, h.Time.GetUtcNow(), UpdateStarter.Timer, new[] { new UpdateFailure("shelf", "crashed"), new UpdateFailure("shelf/video", "refused"), other }));
                 h.Output.Clear();
 
                 Assert.Equal(0, await h.Remove().ExecuteAsync(new[] { "shelf" }));

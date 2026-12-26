@@ -623,7 +623,7 @@ namespace Updaemon.Tests.Commands
                 Assert.Equal(0, await h.Install().ExecuteAsync(new[] { "shelf/video", "--from", "github:me/video" }));
                 h.AddExtensionRelease("me/video", "2.0.0");
                 h.ForgetCalls();
-                await h.RunLog.SaveAsync(new UpdateRun(h.Time.GetUtcNow(), UpdateStarter.Timer, new[] { new UpdateFailure("shelf", "no network"), new UpdateFailure("shelf/images", "refused") }));
+                await h.RunLog.SaveAsync(new UpdateRun(null, h.Time.GetUtcNow(), UpdateStarter.Timer, new[] { new UpdateFailure("shelf", "no network"), new UpdateFailure("shelf/images", "refused") }));
 
                 Assert.Equal(0, await UpdateAsync(h, "shelf/images"));
 
@@ -639,7 +639,7 @@ namespace Updaemon.Tests.Commands
         {
             using (AppHarness h = await InstalledAsync())
             {
-                await h.RunLog.SaveAsync(new UpdateRun(h.Time.GetUtcNow(), UpdateStarter.Timer, new[] { new UpdateFailure("shelf", "no network"), new UpdateFailure("shelf/images", "refused") }));
+                await h.RunLog.SaveAsync(new UpdateRun(null, h.Time.GetUtcNow(), UpdateStarter.Timer, new[] { new UpdateFailure("shelf", "no network"), new UpdateFailure("shelf/images", "refused") }));
                 Refuse(h, ("1.0.0", "1.0.0"));
 
                 Assert.Equal(1, await UpdateAsync(h, "shelf"));

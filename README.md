@@ -270,7 +270,11 @@ Stops and deletes the app's service, its command, all its versions, its extensio
 updaemon timer [<interval> [--keep] | -]
 ```
 
-Runs `updaemon update --timer` every `interval` (`30s`, `10m`, `1h`): a systemd timer on Linux, a launchd job on macOS. Without an interval, shows the current one; `-` turns it off and deletes its unit or plist. With `--keep`, a timer that is set keeps its interval and one turned off stays off; `install.sh` turns the timer on this way.
+Runs `updaemon update --timer` every `interval` (`30s`, `10m`, `1h`, `1d`): a systemd timer on Linux, a launchd job on macOS. Without an interval, shows the current one, in the largest unit that fits (`24h` shows as `1d`); `-` turns it off and deletes its unit or plist. With `--keep`, a timer that is set keeps its interval and one turned off stays off; `install.sh` turns the timer on this way.
+
+On Linux, the timer fires 5 minutes after it starts, and then every interval after its last run started, whatever the time of day. It starts when it is set and at boot; a user's own timer starts with that user's service manager, so at login unless lingering is on. It adds `--if-due` to the command, which does nothing until an interval has passed since the last run without an app named started, whoever started that. A tenth of the interval, at most a minute, is allowed for the timer not being exact. So a machine that was off past its interval updates 5 minutes after the timer starts, and setting the timer again triggers no update that isn't due. The interval counts again from a run that found nothing due, so a reboot can put the next update off by up to one more interval.
+
+If the timer cannot be started, the command fails after trying to put the previous one back, or to remove the new one where there was none; if that fails too, it reports both. A timer set by updaemon 1.2.0 or earlier keeps running at fixed times of the day until it is set again; one of 24 hours or more never ran, as systemd refused it, so set it again.
 
 ### self-update
 
@@ -344,7 +348,7 @@ Everything updaemon keeps for a scope lives under its root directory (see [Syste
 
 ```
 config.json            installed plugins and apps
-last-update.json       the last update run, for status
+last-update.json       the last update run, for status and for whether the timer's next one is due
 updaemon.lock          held while a command changes anything, so two never do at once
 versions/<version>/    updaemon itself; the updaemon command links to one
 plugins/<alias>/       each plugin's executable and secrets.txt
@@ -561,7 +565,7 @@ Updaemon hides this difference behind three interfaces, `IServiceManager`, `ITim
 - Adding a new OS means writing three small classes and its paths in `UpdaemonScope`, with no changes to the call sites.
 - Tests run cleanly on either OS because the interfaces are mockable.
 
-**Trade-off:** there's some duplication between the two timer implementations (one writes a `.service` + `.timer` pair with `OnCalendar`, the other writes a single plist with `StartInterval`). That duplication is intrinsic to the underlying system contracts, not avoidable at the .NET layer.
+**Trade-off:** there's some duplication between the two timer implementations (one writes a `.service` + `.timer` pair with `OnActiveSec` and `OnUnitActiveSec`, the other writes a single plist with `StartInterval`). That duplication is intrinsic to the underlying system contracts, not avoidable at the .NET layer.
 
 [↑ Back to top](#updaemon)
 
