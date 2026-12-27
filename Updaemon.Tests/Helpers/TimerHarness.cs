@@ -11,13 +11,15 @@ namespace Updaemon.Tests.Helpers
 
         public TimerHarness(bool isSystem = false)
         {
-            UpdaemonScope scope = TestScope.Create(_temp.TempDirectory, isSystem);
-            Directory.CreateDirectory(scope.UnitDirectory);
-            TimerUnitPath = Path.Combine(scope.UnitDirectory, "updaemon.timer");
-            ServiceUnitPath = Path.Combine(scope.UnitDirectory, "updaemon.service");
-            Systemctl = new FakeSystemctl(scope, TimerUnitPath);
-            Manager = new LinuxTimerManager(scope, new Systemctl(scope) { Process = Systemctl.RunAsync });
+            Scope = TestScope.Create(_temp.TempDirectory, isSystem);
+            Directory.CreateDirectory(Scope.UnitDirectory);
+            TimerUnitPath = Path.Combine(Scope.UnitDirectory, "updaemon.timer");
+            ServiceUnitPath = Path.Combine(Scope.UnitDirectory, "updaemon.service");
+            Systemctl = new FakeSystemctl(Scope, TimerUnitPath);
+            Manager = new LinuxTimerManager(Scope, new Systemctl(Scope) { Process = Systemctl.RunAsync });
         }
+
+        public UpdaemonScope Scope { get; }
 
         public string TimerUnitPath { get; }
 

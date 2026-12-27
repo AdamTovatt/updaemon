@@ -1,5 +1,6 @@
 using Updaemon.Configuration;
 using Updaemon.IO;
+using Updaemon.Models;
 
 namespace Updaemon.Tests.Configuration
 {
@@ -66,6 +67,24 @@ namespace Updaemon.Tests.Configuration
             Assert.Equal("/usr/local/opt", mac.AppsDirectory);
             Assert.Equal("/Library/LaunchDaemons/com.updaemon.byteshelf.plist", mac.GetUnitFilePath("byteshelf"));
             Assert.Equal("system", mac.LaunchdDomain);
+        }
+
+        [Theory]
+        [InlineData(true, false, "/opt/updaemon", "/var/lib/updaemon/versions")]
+        [InlineData(true, true, "/usr/local/opt/updaemon", "/usr/local/var/updaemon/versions")]
+        [InlineData(false, false, "/home/ada/.local/share/updaemon/apps/updaemon", "/home/ada/.local/share/updaemon/versions")]
+        [InlineData(false, true, "/Users/ada/Library/Application Support/updaemon/apps/updaemon", "/Users/ada/Library/Application Support/updaemon/versions")]
+        public void UpdaemonVersionsDirectory_IsAmongTheAppsUnderUpdaemonsReservedName(bool isSystem, bool isMacOS, string expected, string former)
+        {
+            HostPlatform platform = isMacOS ? Mac : Linux;
+            UpdaemonScope scope = isSystem
+                ? UpdaemonScope.ForSystem(platform, null)
+                : UpdaemonScope.ForUser(platform, 1000, "ada", isMacOS ? "/Users/ada" : "/home/ada", null, null);
+
+            Assert.Equal(expected, scope.UpdaemonVersionsDirectory);
+            Assert.Equal(scope.GetAppDirectory(AppManifest.ReservedAppName), scope.UpdaemonVersionsDirectory);
+            Assert.Equal($"{expected}/1.4.0/updaemon", scope.GetUpdaemonBinaryPath(UpdaemonVersion.Of(1, 4, 0)));
+            Assert.Equal(former, scope.FormerUpdaemonVersionsDirectory);
         }
 
         [Fact]

@@ -23,6 +23,20 @@ namespace Updaemon.Tests.Services
             Assert.Contains($"ExecStart=\"{scope.BinDirectory}/updaemon\" update --timer --if-due\n", unit);
         }
 
+        [Fact]
+        public async Task SetTimerAsync_RunFromABinaryOutsideTheScope_RunsTheScopesUpdaemonCommand()
+        {
+            // The test host runs from outside the scope, as a download or a dev build does when it sets the timer.
+            using (TimerHarness h = new TimerHarness())
+            {
+                await h.SetAsync(TimeSpan.FromHours(1));
+
+                string unit = File.ReadAllText(h.ServiceUnitPath);
+                Assert.Contains($"ExecStart=\"{h.Scope.UpdaemonCommandPath}\" ", unit);
+                Assert.DoesNotContain(Environment.ProcessPath!, unit);
+            }
+        }
+
         [Theory]
         [InlineData("30s", "30s", "1500ms", "30s")]
         [InlineData("45m", "45m", "30000ms", "45m")]

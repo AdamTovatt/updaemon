@@ -1,5 +1,6 @@
 using Updaemon.Commands;
 using Updaemon.Configuration;
+using Updaemon.Conversion;
 using Updaemon.Models;
 using Updaemon.Tests.Helpers;
 using Updaemon.Tests.Mocks;
@@ -12,88 +13,132 @@ namespace Updaemon.Tests.Commands
 
         private static readonly UpdaemonScope Scope = UpdaemonScope.ForUser(new HostPlatform(false, "linux-arm64"), 1000, "ada", "/home/ada", null, null);
 
-        private static CommandExecutor Executor(MockCommandFactory factory, MockOutputWriter outputWriter, MockRunLock? runLock = null, MockZeroXConverter? converter = null) =>
-            new CommandExecutor(factory, outputWriter, runLock ?? new MockRunLock(), RunningVersion, converter ?? new MockZeroXConverter(), Scope);
+        private static CommandExecutor Executor(MockCommandFactory factory, MockOutputWriter outputWriter, MockRunLock? runLock = null, params MockLayoutUpgrade[] upgrades) =>
+            new CommandExecutor(factory, outputWriter, runLock ?? new MockRunLock(), RunningVersion, new LayoutUpgrades(upgrades), Scope);
 
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
-        public async Task ExecuteAsync_ZeroXSetup_IsConvertedOnceUnderTheLockBeforeTheCommand(bool changesState)
+        public async Task ExecuteAsync_PendingUpgrade_RunsOnceUnderTheLockBeforeTheCommand(bool changesState)
         {
             MockCommandFactory factory = new MockCommandFactory();
             MockRunLock runLock = new MockRunLock();
-            bool heldWhileConverting = false;
-            MockZeroXConverter converter = new MockZeroXConverter { Pending = true, OnRun = () => heldWhileConverting = runLock.IsHeld };
-            bool convertedFirst = false;
-            factory.RegisterCommand("cmd", new MockCommand { Name = "cmd", Changes = changesState, OnExecute = () => convertedFirst = converter.Runs.Count == 1 });
-            CommandExecutor executor = Executor(factory, new MockOutputWriter(), runLock, converter);
+            bool heldWhileUpgrading = false;
+            MockLayoutUpgrade upgrade = new MockLayoutUpgrade { Pending = true, OnRun = () => heldWhileUpgrading = runLock.IsHeld };
+            bool upgradedFirst = false;
+            factory.RegisterCommand("cmd", new MockCommand { Name = "cmd", Changes = changesState, OnExecute = () => upgradedFirst = upgrade.Runs.Count == 1 });
+            CommandExecutor executor = Executor(factory, new MockOutputWriter(), runLock, upgrade);
 
             await executor.ExecuteAsync(new[] { "cmd" });
             await executor.ExecuteAsync(new[] { "cmd" });
 
-            Assert.True(convertedFirst);
-            Assert.True(heldWhileConverting);
-            Assert.Equal(new[] { false }, converter.Runs);
+            Assert.True(upgradedFirst);
+            Assert.True(heldWhileUpgrading);
+            Assert.Equal(new[] { false }, upgrade.Runs);
             Assert.Equal(changesState ? 2 : 1, runLock.Acquisitions);
         }
 
         [Fact]
-        public async Task ExecuteAsync_ZeroXSetupConvertedByAnotherUpdaemonWhileWaitingForTheLock_IsNotConvertedAgain()
+        public async Task ExecuteAsync_PendingUpgrades_RunInOrderAfterOneAnnouncement()
         {
             MockCommandFactory factory = new MockCommandFactory();
-            MockZeroXConverter converter = new MockZeroXConverter { Pending = true };
-            MockRunLock runLock = new MockRunLock { OnAcquire = () => converter.Pending = false };
-            factory.RegisterCommand("status", new MockCommand { Name = "status", Changes = false });
+            MockOutputWriter output = new MockOutputWriter();
+            MockRunLock runLock = new MockRunLock();
+            List<string> ran = new List<string>();
+            MockLayoutUpgrade first = new MockLayoutUpgrade { Pending = true, OnRun = () => ran.Add("first") };
+            MockLayoutUpgrade done = new MockLayoutUpgrade { Pending = false, OnRun = () => ran.Add("done") };
+            MockLayoutUpgrade second = new MockLayoutUpgrade { Pending = true, OnRun = () => ran.Add("second") };
+            factory.RegisterCommand("status", new MockCommand { Name = "status", Changes = false, OnExecute = () => ran.Add("status") });
 
-            int exitCode = await Executor(factory, new MockOutputWriter(), runLock, converter).ExecuteAsync(new[] { "status" });
+            int exitCode = await Executor(factory, output, runLock, first, done, second).ExecuteAsync(new[] { "status" });
 
             Assert.Equal(0, exitCode);
-            Assert.Empty(converter.Runs);
+            Assert.Equal(new[] { "first", "second", "status" }, ran);
+            Assert.Equal(new[] { Scope.Announcement }, output.Messages);
+            Assert.Equal(1, runLock.Acquisitions);
         }
 
         [Fact]
-        public async Task ExecuteAsync_ConversionLeavesSomethingOut_StillRunsTheCommand()
+        public async Task ExecuteAsync_UpgradedByAnotherUpdaemonWhileWaitingForTheLock_IsNotUpgradedAgain()
+        {
+            MockCommandFactory factory = new MockCommandFactory();
+            MockLayoutUpgrade upgrade = new MockLayoutUpgrade { Pending = true };
+            MockRunLock runLock = new MockRunLock { OnAcquire = () => upgrade.Pending = false };
+            factory.RegisterCommand("status", new MockCommand { Name = "status", Changes = false });
+
+            int exitCode = await Executor(factory, new MockOutputWriter(), runLock, upgrade).ExecuteAsync(new[] { "status" });
+
+            Assert.Equal(0, exitCode);
+            Assert.Empty(upgrade.Runs);
+        }
+
+        [Fact]
+        public async Task ExecuteAsync_UpgradeLeavesSomethingOut_StillRunsTheNextUpgradeAndTheCommand()
         {
             MockCommandFactory factory = new MockCommandFactory();
             MockCommand command = new MockCommand { Name = "status", Changes = false };
             factory.RegisterCommand("status", command);
-            MockZeroXConverter converter = new MockZeroXConverter { Pending = true, Result = false };
+            MockLayoutUpgrade partial = new MockLayoutUpgrade { Pending = true, Result = false };
+            MockLayoutUpgrade next = new MockLayoutUpgrade { Pending = true };
 
-            int exitCode = await Executor(factory, new MockOutputWriter(), converter: converter).ExecuteAsync(new[] { "status", "x" });
+            int exitCode = await Executor(factory, new MockOutputWriter(), null, partial, next).ExecuteAsync(new[] { "status", "x" });
 
             Assert.Equal(0, exitCode);
+            Assert.Equal(new[] { false }, next.Runs);
             Assert.Equal(new[] { "x" }, command.ReceivedArgs);
         }
 
         [Fact]
-        public async Task ExecuteAsync_ConversionFails_ReportsItAndDoesNotRunTheCommand()
+        public async Task ExecuteAsync_UpgradeFails_ReportsItAndRunsNeitherTheNextUpgradeNorTheCommand()
         {
             MockCommandFactory factory = new MockCommandFactory();
             MockCommand command = new MockCommand { Name = "status", Changes = false };
             factory.RegisterCommand("status", command);
             MockOutputWriter output = new MockOutputWriter();
-            MockZeroXConverter converter = new MockZeroXConverter { Pending = true, Failure = new IOException("disk full") };
+            MockLayoutUpgrade failing = new MockLayoutUpgrade { Pending = true, Failure = new IOException("disk full") };
+            MockLayoutUpgrade next = new MockLayoutUpgrade { Pending = true };
 
-            int exitCode = await Executor(factory, output, converter: converter).ExecuteAsync(new[] { "status" });
+            int exitCode = await Executor(factory, output, null, failing, next).ExecuteAsync(new[] { "status" });
 
             Assert.Equal(1, exitCode);
             Assert.Equal(new[] { "Error: disk full" }, output.Errors);
+            Assert.Empty(next.Runs);
             Assert.Null(command.ReceivedArgs);
+        }
+
+        [Theory]
+        [InlineData(false, 0)]
+        [InlineData(true, 1)]
+        public async Task ExecuteAsync_CommandThatDoesNotNeedTheCurrentLayout_RunsNoUpgrade(bool changesState, int expectedAcquisitions)
+        {
+            MockCommandFactory factory = new MockCommandFactory();
+            MockRunLock runLock = new MockRunLock();
+            MockCommand command = new MockCommand { Name = "cmd", Changes = changesState, NeedsLayout = false };
+            factory.RegisterCommand("cmd", command);
+            MockLayoutUpgrade upgrade = new MockLayoutUpgrade { Pending = true };
+
+            int exitCode = await Executor(factory, new MockOutputWriter(), runLock, upgrade).ExecuteAsync(new[] { "cmd", "x" });
+
+            Assert.Equal(0, exitCode);
+            // Whether it needs the current layout is the command's to say from its own arguments, as for changing state.
+            Assert.Equal(new[] { "x" }, command.NeedsCurrentLayoutArgs);
+            Assert.Empty(upgrade.Runs);
+            Assert.Equal(expectedAcquisitions, runLock.Acquisitions);
         }
 
         [Theory]
         [InlineData("--version")]
         [InlineData("help")]
         [InlineData("migrate")]
-        public async Task ExecuteAsync_ZeroXSetup_IsNotConvertedByVersionHelpOrMigrateItself(string commandName)
+        public async Task ExecuteAsync_PendingUpgrade_IsNotRunByVersionHelpOrMigrateItself(string commandName)
         {
             MockCommandFactory factory = new MockCommandFactory();
-            factory.RegisterCommand("migrate", new MigrateCommand(new MockZeroXConverter(), new MockOutputWriter(), TestScope.Create("/nonexistent", isSystem: true)));
-            MockZeroXConverter converter = new MockZeroXConverter { Pending = true };
+            factory.RegisterCommand("migrate", new MigrateCommand(new LayoutUpgrades(), new MockOutputWriter()));
+            MockLayoutUpgrade upgrade = new MockLayoutUpgrade { Pending = true };
 
-            await Executor(factory, new MockOutputWriter(), converter: converter).ExecuteAsync(new[] { commandName });
+            await Executor(factory, new MockOutputWriter(), null, upgrade).ExecuteAsync(new[] { commandName });
 
-            Assert.Empty(converter.Runs);
+            Assert.Empty(upgrade.Runs);
         }
 
         [Fact]

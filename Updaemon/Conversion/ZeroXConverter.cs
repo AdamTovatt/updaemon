@@ -13,7 +13,7 @@ namespace Updaemon.Conversion
     /// goes into <see cref="UpdaemonScope.ZeroXBackupDirectory"/>, from which a later run converts
     /// what is left.
     /// </summary>
-    public class ZeroXConverter : IZeroXConverter
+    public class ZeroXConverter : ILayoutUpgrade
     {
         /// <summary>0.x copied its unit template here, under the scope root.</summary>
         private static readonly string[] TemplateFileNames = { "default-unit.template", "default-plist.template" };
@@ -64,13 +64,24 @@ namespace Updaemon.Conversion
 
         private string BackupConfigPath => Path.Combine(_scope.ZeroXBackupDirectory, "config.json");
 
+        /// <summary>Whether this scope's config is still 0.x's: only the system scope's can be.</summary>
         public bool IsPending()
         {
             return _scope.IsSystem && File.Exists(_scope.ConfigFilePath) && ZeroXConfig.IsZeroX(File.ReadAllText(_scope.ConfigFilePath));
         }
 
+        /// <summary>
+        /// Converts the 0.x setup: all of it the first time, afterwards what is not converted yet. With
+        /// <paramref name="dryRun"/>, only says what it would do.
+        /// </summary>
         public async Task<bool> RunAsync(bool dryRun, CancellationToken cancellationToken = default)
         {
+            if (!_scope.IsSystem)
+            {
+                _outputWriter.WriteLine("An updaemon 0.x setup is system-wide; convert one with 'sudo updaemon migrate'.");
+                return true;
+            }
+
             bool firstRun = IsPending();
             string? configPath = firstRun ? _scope.ConfigFilePath : File.Exists(BackupConfigPath) ? BackupConfigPath : null;
             if (configPath == null)
@@ -384,8 +395,6 @@ namespace Updaemon.Conversion
             {
                 _outputWriter.WriteLine($"  {DescribeTimer(plan.Timer, done: false)}");
             }
-
-            _outputWriter.WriteLine("Nothing was changed.");
         }
 
         /// <summary>The drop-ins converting leaves in place, and which user wins when one overrides the unit's.</summary>

@@ -2,14 +2,14 @@ using Updaemon.Interfaces;
 
 namespace Updaemon.Tests.Mocks
 {
-    /// <summary>A 0.x conversion that records its runs; pending until it has run once for real.</summary>
-    public class MockZeroXConverter : IZeroXConverter
+    /// <summary>A layout upgrade that records its runs; pending until it has run once for real.</summary>
+    public class MockLayoutUpgrade : ILayoutUpgrade
     {
         public bool Pending { get; set; }
 
         public List<bool> Runs { get; } = new List<bool>();
 
-        /// <summary>What a run returns: whether everything was converted.</summary>
+        /// <summary>What a run returns: whether everything was upgraded.</summary>
         public bool Result { get; set; } = true;
 
         /// <summary>When set, a run throws it.</summary>

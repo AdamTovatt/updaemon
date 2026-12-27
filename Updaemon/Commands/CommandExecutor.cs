@@ -1,4 +1,5 @@
 using Updaemon.Configuration;
+using Updaemon.Conversion;
 using Updaemon.Interfaces;
 using Updaemon.Models;
 
@@ -13,17 +14,17 @@ namespace Updaemon.Commands
         private readonly IOutputWriter _outputWriter;
         private readonly IRunLock _runLock;
         private readonly UpdaemonVersion _version;
-        private readonly IZeroXConverter _converter;
+        private readonly LayoutUpgrades _upgrades;
         private readonly UpdaemonScope _scope;
 
-        public CommandExecutor(ICommandFactory commandFactory, IOutputWriter outputWriter, IRunLock runLock, UpdaemonVersion version, IZeroXConverter converter, UpdaemonScope scope)
+        public CommandExecutor(ICommandFactory commandFactory, IOutputWriter outputWriter, IRunLock runLock, UpdaemonVersion version, LayoutUpgrades upgrades, UpdaemonScope scope)
         {
             _scope = scope;
             _commandFactory = commandFactory;
             _outputWriter = outputWriter;
             _runLock = runLock;
             _version = version;
-            _converter = converter;
+            _upgrades = upgrades;
         }
 
         public async Task<int> ExecuteAsync(string[] args, CancellationToken cancellationToken = default)
@@ -85,10 +86,10 @@ namespace Updaemon.Commands
                 ICommand command = _commandFactory.GetCommand(commandName);
                 string[] commandArgs = args[1..];
 
-                // An updaemon 0.x setup is converted once, before any command reads it; 'migrate' is that
-                // conversion, and its --dry-run must change nothing.
-                bool convertsFirst = command is not MigrateCommand;
-                if (!command.ChangesState(commandArgs) && !(convertsFirst && _converter.IsPending()))
+                // What an older updaemon left is upgraded once, before any command reads it, unless the command
+                // runs the upgrades itself, as 'migrate' does, whose --dry-run must change nothing.
+                bool upgradesFirst = command.NeedsCurrentLayout(commandArgs);
+                if (!command.ChangesState(commandArgs) && !(upgradesFirst && _upgrades.AnyPending()))
                 {
                     return await command.ExecuteAsync(commandArgs, cancellationToken);
                 }
@@ -97,10 +98,10 @@ namespace Updaemon.Commands
                 _outputWriter.WriteLine(_scope.Announcement);
                 using (await _runLock.AcquireAsync(cancellationToken))
                 {
-                    // Asked again under the lock: another command may have converted it meanwhile.
-                    if (convertsFirst && _converter.IsPending())
+                    // Asked again under the lock: another command may have upgraded it meanwhile.
+                    if (upgradesFirst)
                     {
-                        await _converter.RunAsync(dryRun: false, cancellationToken);
+                        await _upgrades.RunPendingAsync(cancellationToken);
                     }
 
                     return await command.ExecuteAsync(commandArgs, cancellationToken);

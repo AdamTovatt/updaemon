@@ -27,6 +27,12 @@ namespace Updaemon.Commands
         bool ChangesState(string[] args);
 
         /// <summary>
+        /// Whether the command, run with <paramref name="args"/>, needs the scope in this updaemon's layout. The
+        /// pending layout upgrades then run first, under the scope's lock. False for one that runs them itself.
+        /// </summary>
+        bool NeedsCurrentLayout(string[] args);
+
+        /// <summary>
         /// Executes the command with the provided arguments.
         /// </summary>
         /// <param name="args">Command arguments (excluding the command name itself).</param>
