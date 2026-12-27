@@ -13,6 +13,11 @@ namespace Updaemon.Services
     /// </summary>
     public partial class LinuxTimerManager : ITimerManager
     {
+        /// <summary>The unit's own record of the interval, as the timer fires more often; systemd ignores keys that start with X-.</summary>
+        private const string IntervalKey = "X-UpdaemonInterval";
+
+        private static readonly TimeSpan LongestCheckStep = TimeSpan.FromHours(1);
+
         private readonly UpdaemonScope _scope;
         private readonly string _timerUnitName;
         private readonly string _timerUnitPath;
@@ -213,7 +218,7 @@ namespace Updaemon.Services
                 : TimeSpan.FromHours(int.Parse(hours.Value));
         }
 
-        [GeneratedRegex(@"^OnUnitActiveSec=(.+)$", RegexOptions.Multiline)]
+        [GeneratedRegex("^" + IntervalKey + "=(.+)$", RegexOptions.Multiline)]
         private static partial Regex IntervalLine();
 
         [GeneratedRegex(@"^OnCalendar=(?:\*:\*:0/(?<s>\d{1,9})|\*:0/(?<m>\d{1,9}):00|0/(?<h>\d{1,9}):00:00)$", RegexOptions.Multiline)]
@@ -233,29 +238,42 @@ namespace Updaemon.Services
         }
 
         /// <summary>
-        /// Fires 5 minutes after the timer starts, at boot or when it is set, and then every interval after the
+        /// Fires 5 minutes after the timer starts, at boot or when it is set, and then every check step after the
         /// service last started. Whether an update is due then is <see cref="TimerRun.IfDueOption"/>'s to tell.
         /// There is no OnBootSec=: systemd fires that at once when the timer starts later than it.
-        /// A run that finds nothing due counts as the service's last start too, so a boot shortly before an
-        /// update is due puts it off, by less than one interval.
         /// </summary>
         internal static string BuildTimerUnit(TimeSpan interval)
         {
-            // How late the timer may fire. The other half of the tolerance is for how long updaemon takes to start.
-            TimeSpan accuracy = TimerInterval.Tolerance(interval) / 2;
+            (TimeSpan step, TimeSpan accuracy) = CheckSchedule(interval);
             return $"""
                 [Unit]
                 Description=Run updaemon update periodically
 
                 [Timer]
                 OnActiveSec=5m
-                OnUnitActiveSec={TimerInterval.Format(interval)}
+                OnUnitActiveSec={TimerInterval.Format(step)}
                 AccuracySec={(long)accuracy.TotalMilliseconds}ms
+                {IntervalKey}={TimerInterval.Format(interval)}
 
                 [Install]
                 WantedBy=timers.target
 
                 """;
+        }
+
+        /// <summary>
+        /// How often the timer checks, and how late it may be. The step is the interval in equal parts of at
+        /// most <see cref="LongestCheckStep"/>: a run that finds nothing due counts as the service's last start
+        /// too, so it can put an update off by a step, which must not be a day.
+        /// </summary>
+        private static (TimeSpan Step, TimeSpan Accuracy) CheckSchedule(TimeSpan interval)
+        {
+            double steps = Math.Ceiling(interval / LongestCheckStep);
+            return (
+                // Rounded up to whole seconds, so that the last step is never short of the interval.
+                TimeSpan.FromSeconds(Math.Ceiling(interval.TotalSeconds / steps)),
+                // Over all steps together, half the tolerance. The other half is for how long updaemon takes to start.
+                TimerInterval.Tolerance(interval) / 2 / steps);
         }
     }
 }
