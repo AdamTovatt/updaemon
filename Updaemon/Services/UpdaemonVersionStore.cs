@@ -8,8 +8,8 @@ namespace Updaemon.Services
 {
     /// <summary>
     /// Updaemon's own versions on disk, one directory each in <see cref="UpdaemonScope.UpdaemonVersionsDirectory"/>,
-    /// and the scope's <c>updaemon</c> command, which links to one of them: puts a version in place, finds the one
-    /// linked and prunes the others. A version's binary is always created in its own directory, never moved there
+    /// and the scope's <c>updaemon</c> command, which links to one of them: puts a version in place, reads where the
+    /// command leads and prunes the others. A version's binary is always created in its own directory, never moved there
     /// from elsewhere: a file keeps the SELinux label of the directory it was created in, and systemd may run one
     /// with the label of the apps' directories, but not one from the scope's root or a temp folder.
     /// </summary>
@@ -36,15 +36,16 @@ namespace Updaemon.Services
         /// Puts <paramref name="version"/> in place as the scope's updaemon. Its binary is written in the version's
         /// directory, which everyone may enter, and everyone may run it. It must then run there as that version
         /// (<c>--version</c>) before it replaces any copy in that directory and the command is linked to it, last,
-        /// in one step. Then only it and the version the command led to before are kept, for going back by hand.
-        /// When anything fails, the command still leads where it did, to a complete binary that ran, and no copy
+        /// in one step. Then, unless the command led to it already, only it and the version the command led to
+        /// before are kept, for going back by hand.
+        /// When anything fails, the command still leads where it did, to a complete binary that ran, and nothing
         /// is left of a version it does not lead to.
         /// </summary>
         /// <param name="write">Creates the binary at the path it is given; throws, saying why, when it cannot.</param>
         /// <exception cref="UnrunnableBuildException">The binary does not run as <paramref name="version"/>.</exception>
         public async Task PlaceAsync(UpdaemonVersion version, Func<string, CancellationToken, Task> write, CancellationToken cancellationToken = default)
         {
-            UpdaemonVersion? previous = (await FindLinkedAsync(cancellationToken))?.Version;
+            UpdaemonVersion? previous = (await ReadCommandTargetAsync(cancellationToken)).VersionIn(_scope.UpdaemonVersionsDirectory)?.Version;
             string binary = _scope.GetUpdaemonBinaryPath(version);
             string directory = Path.GetDirectoryName(binary)!;
             string partial = binary + PartialSuffix;
@@ -65,12 +66,13 @@ namespace Updaemon.Services
                 Files.TryDelete(() => Files.DeleteIfExists(partial));
                 // Only when empty: a copy of the version that was there stays.
                 Files.TryDelete(() => Directory.Delete(directory, recursive: false));
+                Files.TryDelete(() => Directory.Delete(_scope.UpdaemonVersionsDirectory, recursive: false));
                 throw;
             }
 
             try
             {
-                Directory.CreateDirectory(_scope.BinDirectory);
+                Files.CreateDirectoryOthersCanEnter(_scope.BinDirectory);
                 await _symlinkManager.CreateOrUpdateSymlinkAsync(_scope.UpdaemonCommandPath, binary, cancellationToken: cancellationToken);
             }
             catch
@@ -79,12 +81,17 @@ namespace Updaemon.Services
                 if (version != previous)
                 {
                     Files.TryDelete(() => Directory.Delete(directory, recursive: true));
+                    Files.TryDelete(() => Directory.Delete(_scope.UpdaemonVersionsDirectory, recursive: false));
                 }
 
                 throw;
             }
 
-            Prune(keep: previous == null ? new[] { version } : new[] { version, previous });
+            // Putting the version the command leads to in place again adds none, so the one kept for going back stays.
+            if (version != previous)
+            {
+                Prune(keep: previous == null ? new[] { version } : new[] { version, previous });
+            }
         }
 
         /// <summary>Puts a copy of <paramref name="source"/> in place as <paramref name="version"/>, as <see cref="PlaceAsync"/> does.</summary>
@@ -98,65 +105,12 @@ namespace Updaemon.Services
                 },
                 cancellationToken);
 
-        /// <summary>
-        /// The version the command leads to among those in <paramref name="versionsDirectory"/>, kept as updaemon
-        /// keeps its own (<c>&lt;version&gt;/updaemon</c>), with the binary it leads to there. The command's link is
-        /// followed one step, as updaemon writes it, and then all the way; directories are compared with links
-        /// followed, in their parents too. Null when it leads to no such version: it is missing, a plain file, a
-        /// link to a file that is gone, or a link to a file elsewhere.
-        /// </summary>
-        public async Task<LinkedUpdaemon?> FindLinkedInAsync(string versionsDirectory, CancellationToken cancellationToken = default)
+        /// <summary>Reads where the scope's <c>updaemon</c> command leads.</summary>
+        public async Task<UpdaemonCommandTarget> ReadCommandTargetAsync(CancellationToken cancellationToken = default)
         {
-            string? linked = await _symlinkManager.ReadSymlinkAsync(_scope.UpdaemonCommandPath, cancellationToken);
-            foreach (string? binary in new[] { linked, LibC.RealPath(_scope.UpdaemonCommandPath) })
-            {
-                if (binary != null && VersionOf(binary, versionsDirectory) is UpdaemonVersion version)
-                {
-                    return new LinkedUpdaemon(version, binary);
-                }
-            }
-
-            return null;
-        }
-
-        /// <summary>
-        /// Whether the command leads to a file through <paramref name="directory"/>, by the step its link takes or by
-        /// where it ends: removing the directory would leave the command leading nowhere.
-        /// </summary>
-        public async Task<bool> LeadsThroughAsync(string directory, CancellationToken cancellationToken = default)
-        {
-            string? within = LibC.RealPath(directory);
-            if (within == null || !File.Exists(_scope.UpdaemonCommandPath))
-            {
-                return false;
-            }
-
-            string? linked = await _symlinkManager.ReadSymlinkAsync(_scope.UpdaemonCommandPath, cancellationToken);
-            string? step = linked == null ? null : LibC.RealPath(Path.GetDirectoryName(linked)!);
-            return new[] { step, LibC.RealPath(_scope.UpdaemonCommandPath) }
-                .Any(path => path != null && (path == within || path.StartsWith(within + Path.DirectorySeparatorChar, StringComparison.Ordinal)));
-        }
-
-        /// <summary>The kept version the command leads to, or null when it leads to none.</summary>
-        private Task<LinkedUpdaemon?> FindLinkedAsync(CancellationToken cancellationToken) =>
-            FindLinkedInAsync(_scope.UpdaemonVersionsDirectory, cancellationToken);
-
-        /// <summary>The version whose binary <paramref name="binary"/> is among those in <paramref name="versionsDirectory"/>, or null when it is none.</summary>
-        private static UpdaemonVersion? VersionOf(string binary, string versionsDirectory)
-        {
-            if (Path.GetFileName(binary) != UpdaemonScope.UpdaemonBinaryName || !File.Exists(binary))
-            {
-                return null;
-            }
-
-            string versionDirectory = Path.GetDirectoryName(binary)!;
-            string? directory = Path.GetDirectoryName(versionDirectory);
-            if (directory == null || LibC.RealPath(directory) is not string real || real != LibC.RealPath(versionsDirectory))
-            {
-                return null;
-            }
-
-            return UpdaemonVersion.TryParse(Path.GetFileName(versionDirectory), out UpdaemonVersion? version) ? version : null;
+            string command = _scope.UpdaemonCommandPath;
+            string? linkTarget = await _symlinkManager.ReadSymlinkAsync(command, cancellationToken);
+            return new UpdaemonCommandTarget(linkTarget, File.Exists(command) ? LibC.RealPath(command) : null);
         }
 
         /// <summary>Runs <paramref name="binary"/> with <c>--version</c>; throws, saying why, when it does not print <paramref name="version"/>.</summary>
@@ -199,12 +153,13 @@ namespace Updaemon.Services
         }
 
         /// <summary>
-        /// Creates the directory, readable and searchable by everyone whatever the umask, as other users run the
-        /// system scope's updaemon from it; what else its mode allows is left as it is.
+        /// Creates the directory as <see cref="Files.CreateDirectoryOthersCanEnter"/> does, and lets everyone read and
+        /// search it also when it was there already, as other users run the system scope's updaemon from it; what
+        /// else its mode allows is left as it is.
         /// </summary>
         private async Task CreateDirectoryOthersCanEnterAsync(string directory, CancellationToken cancellationToken)
         {
-            Directory.CreateDirectory(directory);
+            Files.CreateDirectoryOthersCanEnter(directory);
             await _filePermissionManager.MakeDirectoryEnterableAsync(directory, cancellationToken);
         }
     }

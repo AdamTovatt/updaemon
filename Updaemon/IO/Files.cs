@@ -22,6 +22,32 @@ namespace Updaemon.IO
         }
 
         /// <summary>
+        /// Creates <paramref name="directory"/> and whichever of its parents are missing, each readable and searchable
+        /// by everyone whatever the umask, as <c>mkdir -p</c> under umask 022 makes them: other users run what
+        /// updaemon installs, through them. A directory already there is left as it is.
+        /// </summary>
+        public static void CreateDirectoryOthersCanEnter(string directory)
+        {
+            Stack<string> missing = new Stack<string>();
+            for (string? path = Path.GetFullPath(directory); path != null && !Directory.Exists(path); path = Path.GetDirectoryName(path))
+            {
+                missing.Push(path);
+            }
+
+            // Outermost first, so each is created in one already open to everyone, or one that was there.
+            foreach (string path in missing)
+            {
+                Directory.CreateDirectory(path);
+                File.SetUnixFileMode(path, File.GetUnixFileMode(path) | Enterable);
+            }
+        }
+
+        private const UnixFileMode Enterable =
+            UnixFileMode.UserRead | UnixFileMode.UserExecute |
+            UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+            UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+
+        /// <summary>
         /// Runs <paramref name="delete"/> as a best effort, for a leftover that does no harm and that a later run
         /// replaces or deletes: what is not empty, not ours to delete or on a failing disk stays.
         /// </summary>

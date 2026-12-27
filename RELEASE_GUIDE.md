@@ -151,6 +151,8 @@ gh release create vX.Y.Z \
 
 `install.sh` and self-update (the end of `updaemon update`) read the latest version from the `releases/latest` redirect, download `Updaemon-<rid>` from that release, check it against the release's `SHA256SUMS`, and switch to it only if `updaemon --version` prints exactly the release's version (`1.2.0` for tag `v1.2.0`) within 10 seconds. So the tag must be `v` and three numbers, and match the project's `<Version>`.
 
+`install.sh` does not put the build in place itself: it runs the build's `updaemon self-install`, which knows where each scope keeps updaemon. So every release must have that command; the `install.sh` on `master` fails on a release without it and leaves nothing behind.
+
 A registry plugin is reinstalled from the running updaemon's release the first time it is used after updaemon changes version, so each release must carry the plugins built for each RID it carries.
 
 ## Version history

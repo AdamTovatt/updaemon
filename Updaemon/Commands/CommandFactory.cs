@@ -29,6 +29,7 @@ namespace Updaemon.Commands
                 ["logs"] = typeof(LogsCommand),
                 ["dist-install"] = typeof(DistInstallCommand),
                 ["self-update"] = typeof(SelfUpdateCommand),
+                ["self-install"] = typeof(SelfInstallCommand),
                 ["dist-list"] = typeof(DistListCommand),
                 ["secret-set"] = typeof(SecretSetCommand),
                 ["timer"] = typeof(TimerCommand),

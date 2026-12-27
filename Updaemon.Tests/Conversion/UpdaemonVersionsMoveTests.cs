@@ -29,12 +29,6 @@ namespace Updaemon.Tests.Conversion
 
         private static string NothingToMove(AppHarness h) => $"updaemon's own versions are in {h.Scope.UpdaemonVersionsDirectory}; there is nothing to move.";
 
-        private static void LinkCommand(AppHarness h, string target)
-        {
-            Directory.CreateDirectory(h.Scope.BinDirectory);
-            File.CreateSymbolicLink(h.Scope.UpdaemonCommandPath, target);
-        }
-
         /// <summary>What the snapshot <paramref name="before"/> holds outside the former directory.</summary>
         private static IEnumerable<string> WithoutFormer(AppHarness h, IReadOnlyList<string> before) =>
             before.Where(entry => !entry.StartsWith(Former(h), StringComparison.Ordinal));
@@ -56,7 +50,7 @@ namespace Updaemon.Tests.Conversion
 
             AppHarness.WriteUpdaemonBuild(FormerBinary(h, Older), Older);
             AppHarness.WriteUpdaemonBuild(FormerBinary(h, Linked), Linked);
-            LinkCommand(h, FormerBinary(h, Linked));
+            h.LinkUpdaemonCommand(FormerBinary(h, Linked));
             return h;
         }
 
@@ -89,7 +83,7 @@ namespace Updaemon.Tests.Conversion
                 }
 
                 Assert.False(Directory.Exists(Former(h)));
-                Assert.Equal(new[] { "1.3.0" }, Directory.GetDirectories(h.Scope.UpdaemonVersionsDirectory).Select(path => Path.GetFileName(path)));
+                Assert.Equal(new[] { "1.3.0" }, h.KeptUpdaemonVersions());
                 Assert.Equal(new[] { Moved(h) }, h.Output.Messages);
                 Assert.False(h.VersionsMove().IsPending());
             }
@@ -107,13 +101,13 @@ namespace Updaemon.Tests.Conversion
                 File.Delete(h.Scope.UpdaemonCommandPath);
                 if (how == "by another name for its directory")
                 {
-                    LinkCommand(h, Path.Combine(h.Root, "real-root", "versions", "1.3.0", "updaemon"));
+                    h.LinkUpdaemonCommand(Path.Combine(h.Root, "real-root", "versions", "1.3.0", "updaemon"));
                 }
                 else
                 {
                     string second = Path.Combine(h.Root, "second-link");
                     File.CreateSymbolicLink(second, FormerBinary(h, Linked));
-                    LinkCommand(h, second);
+                    h.LinkUpdaemonCommand(second);
                 }
 
                 Assert.True(await h.VersionsMove().RunAsync(dryRun: false));
@@ -132,7 +126,7 @@ namespace Updaemon.Tests.Conversion
                 // As a move cut off after it linked the command leaves it, or a version put in place since.
                 AppHarness.WriteUpdaemonBuild(NewBinary(h, Latest), Latest);
                 File.Delete(h.Scope.UpdaemonCommandPath);
-                LinkCommand(h, NewBinary(h, Latest));
+                h.LinkUpdaemonCommand(NewBinary(h, Latest));
                 IReadOnlyList<string> before = h.Snapshot();
 
                 Assert.True(await h.VersionsMove().RunAsync(dryRun: false));
@@ -148,15 +142,13 @@ namespace Updaemon.Tests.Conversion
             using (AppHarness h = FormerInstall())
             {
                 // Run from a build outside the scope, of another version, as a download or a dev build is.
-                string running = Path.Combine(h.Root, "download", "updaemon");
-                AppHarness.WriteUpdaemonBuild(running, AppHarness.RunningVersion);
-                h.Executable = new RunningExecutable(running);
+                string running = h.RunFromADownload(AppHarness.RunningVersion);
 
                 Assert.True(await h.VersionsMove().RunAsync(dryRun: false));
 
                 Assert.Equal(NewBinary(h, Linked), h.UpdaemonLinkTarget());
                 Assert.Equal(Script(Linked), File.ReadAllText(NewBinary(h, Linked)));
-                Assert.Equal(new[] { "1.3.0" }, Directory.GetDirectories(h.Scope.UpdaemonVersionsDirectory).Select(path => Path.GetFileName(path)));
+                Assert.Equal(new[] { "1.3.0" }, h.KeptUpdaemonVersions());
                 Assert.Equal(Script(AppHarness.RunningVersion), File.ReadAllText(running));
             }
         }
@@ -179,16 +171,16 @@ namespace Updaemon.Tests.Conversion
                         File.WriteAllText(h.Scope.UpdaemonCommandPath, "updaemon 0.x");
                         break;
                     case "dangling into a version that is gone":
-                        LinkCommand(h, FormerBinary(h, UpdaemonVersion.Of(1, 1, 0)));
+                        h.LinkUpdaemonCommand(FormerBinary(h, UpdaemonVersion.Of(1, 1, 0)));
                         break;
                     case "dangling elsewhere":
-                        LinkCommand(h, Path.Combine(h.Root, "gone", "updaemon"));
+                        h.LinkUpdaemonCommand(Path.Combine(h.Root, "gone", "updaemon"));
                         break;
                     case "elsewhere":
                         // A dev build linked by hand.
                         string build = Path.Combine(h.Root, "dev", "1.3.0", "updaemon");
                         AppHarness.WriteUpdaemonBuild(build, Linked);
-                        LinkCommand(h, build);
+                        h.LinkUpdaemonCommand(build);
                         break;
                 }
 
@@ -204,7 +196,8 @@ namespace Updaemon.Tests.Conversion
 
         public static TheoryData<string> CommandsLeadingIntoTheFormerDirectoryInAnotherShape => new TheoryData<string>
         {
-            "not a version", "not named updaemon", "through a link outside it",
+            "not a version", "not named updaemon", "through a link outside it", "through a link in it to a build elsewhere",
+            "through a version directory that is a link elsewhere",
         };
 
         [Theory]
@@ -213,21 +206,40 @@ namespace Updaemon.Tests.Conversion
         {
             using (AppHarness h = FormerInstall())
             {
+                string Build(string path)
+                {
+                    AppHarness.WriteUpdaemonBuild(path, Linked);
+                    return path;
+                }
+
                 // Linked by hand: removing the directory would leave the command leading nowhere.
                 File.Delete(h.Scope.UpdaemonCommandPath);
-                string build = shape == "not named updaemon"
-                    ? Path.Combine(Former(h), "1.3.0", "updaemon-dev")
-                    : Path.Combine(Former(h), "1.3.0-dev", "updaemon");
-                AppHarness.WriteUpdaemonBuild(build, Linked);
-                if (shape == "through a link outside it")
+                string dev = Path.Combine(h.Root, "dev");
+                string linkedDirectory = Path.GetDirectoryName(FormerBinary(h, Linked))!;
+                switch (shape)
                 {
-                    string hop = Path.Combine(h.Root, "hop");
-                    File.CreateSymbolicLink(hop, build);
-                    LinkCommand(h, hop);
-                }
-                else
-                {
-                    LinkCommand(h, build);
+                    case "not a version":
+                        h.LinkUpdaemonCommand(Build(Path.Combine(Former(h), "1.3.0-dev", "updaemon")));
+                        break;
+                    case "not named updaemon":
+                        h.LinkUpdaemonCommand(Build(Path.Combine(linkedDirectory, "updaemon-dev")));
+                        break;
+                    case "through a link outside it":
+                        string hop = Path.Combine(h.Root, "hop");
+                        File.CreateSymbolicLink(hop, Build(Path.Combine(Former(h), "1.3.0-dev", "updaemon")));
+                        h.LinkUpdaemonCommand(hop);
+                        break;
+                    case "through a link in it to a build elsewhere":
+                        File.Delete(FormerBinary(h, Linked));
+                        File.CreateSymbolicLink(FormerBinary(h, Linked), Build(Path.Combine(dev, "updaemon")));
+                        h.LinkUpdaemonCommand(FormerBinary(h, Linked));
+                        break;
+                    default:
+                        Directory.Delete(linkedDirectory, recursive: true);
+                        Build(Path.Combine(dev, "updaemon"));
+                        Directory.CreateSymbolicLink(linkedDirectory, dev);
+                        h.LinkUpdaemonCommand(FormerBinary(h, Linked));
+                        break;
                 }
 
                 IReadOnlyList<string> before = h.Snapshot();

@@ -18,23 +18,6 @@ namespace Updaemon.Tests.Services
 
         private const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
 
-        /// <summary>
-        /// A build outside the scope, as a download to a temp folder is, that prints <paramref name="printed"/>.
-        /// Only its owner may run it: placing it lets everyone.
-        /// </summary>
-        private static string Build(string root, UpdaemonVersion printed)
-        {
-            string path = Path.Combine(root, "download", "updaemon");
-            AppHarness.WriteUpdaemonBuild(path, printed);
-            File.SetUnixFileMode(path, OwnerOnly);
-            return path;
-        }
-
-        private static string Build(AppHarness h, UpdaemonVersion printed) => Build(h.Root, printed);
-
-        private static IEnumerable<string> Kept(AppHarness h) =>
-            Directory.GetFileSystemEntries(h.Scope.UpdaemonVersionsDirectory).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal);
-
         [Theory]
         [InlineData(true, false, "/opt/updaemon", "/usr/local/bin")]
         [InlineData(true, true, "/usr/local/opt/updaemon", "/usr/local/bin")]
@@ -48,7 +31,7 @@ namespace Updaemon.Tests.Services
                 UpdaemonScope scope = TestScope.Under(
                     temp.TempDirectory,
                     isSystem ? UpdaemonScope.ForSystem(platform, null) : UpdaemonScope.ForUser(platform, 1000, "ada", isMacOS ? "/Users/ada" : "/home/ada", null, null));
-                string source = Build(temp.TempDirectory, Next);
+                string source = AppHarness.WriteDownload(temp.TempDirectory, Next);
 
                 // As root's umask can leave them, and with what else their modes allow, which stays.
                 string directory = Path.Join(temp.TempDirectory, versions, "1.1.0");
@@ -77,7 +60,7 @@ namespace Updaemon.Tests.Services
                 string binary = h.Scope.GetUpdaemonBinaryPath(Next);
                 AppHarness.WriteUpdaemonBuild(binary, Next);
                 string copy = await Inode.OfAsync(binary);
-                string source = Build(h, Next);
+                string source = h.WriteDownload(Next);
 
                 await h.VersionStore().PlaceCopyAsync(Next, source);
 
@@ -97,9 +80,9 @@ namespace Updaemon.Tests.Services
                 // No placement makes what is not a version, so it is not updaemon's to delete.
                 Directory.CreateDirectory(Path.Combine(h.Scope.UpdaemonVersionsDirectory, "notes"));
 
-                await h.VersionStore().PlaceCopyAsync(Next, Build(h, Next));
+                await h.VersionStore().PlaceCopyAsync(Next, h.WriteDownload(Next));
 
-                Assert.Equal(new[] { "1.0.0", "1.1.0", "notes" }, Kept(h));
+                Assert.Equal(new[] { "1.0.0", "1.1.0", "notes" }, h.KeptUpdaemonVersions());
                 Assert.Equal(h.Scope.GetUpdaemonBinaryPath(Next), h.UpdaemonLinkTarget());
             }
         }
@@ -120,36 +103,37 @@ namespace Updaemon.Tests.Services
                 File.Delete(h.Scope.UpdaemonCommandPath);
                 if (how == "by another name for its directory")
                 {
-                    File.CreateSymbolicLink(h.Scope.UpdaemonCommandPath, Path.Combine(realApps, "updaemon", "1.0.0", "updaemon"));
+                    h.LinkUpdaemonCommand(Path.Combine(realApps, "updaemon", "1.0.0", "updaemon"));
                 }
                 else
                 {
                     string second = Path.Combine(h.Root, "second-link");
                     File.CreateSymbolicLink(second, h.Scope.GetUpdaemonBinaryPath(Running));
-                    File.CreateSymbolicLink(h.Scope.UpdaemonCommandPath, second);
+                    h.LinkUpdaemonCommand(second);
                 }
 
                 Directory.CreateDirectory(Path.Combine(h.Scope.UpdaemonVersionsDirectory, "0.9.0"));
 
-                await h.VersionStore().PlaceCopyAsync(Next, Build(h, Next));
+                await h.VersionStore().PlaceCopyAsync(Next, h.WriteDownload(Next));
 
-                Assert.Equal(new[] { "1.0.0", "1.1.0" }, Kept(h));
+                Assert.Equal(new[] { "1.0.0", "1.1.0" }, h.KeptUpdaemonVersions());
             }
         }
 
         [Fact]
-        public async Task PlaceCopyAsync_TheLinkedVersionAgain_KeepsOnlyIt()
+        public async Task PlaceCopyAsync_TheLinkedVersionAgain_KeepsTheVersionForGoingBack()
         {
             // As when updaemon is installed again at the version it already is.
             using (AppHarness h = new AppHarness())
             {
-                h.RunTheScopesOwnUpdaemon();
+                UpdaemonVersion older = UpdaemonVersion.Of(0, 9, 0);
+                await h.VersionStore().PlaceCopyAsync(older, h.WriteDownload(older));
+                await h.VersionStore().PlaceCopyAsync(Running, h.WriteDownload(Running));
                 string linked = await Inode.OfAsync(h.Scope.GetUpdaemonBinaryPath(Running));
-                Directory.CreateDirectory(Path.Combine(h.Scope.UpdaemonVersionsDirectory, "0.9.0"));
 
-                await h.VersionStore().PlaceCopyAsync(Running, Build(h, Running));
+                await h.VersionStore().PlaceCopyAsync(Running, h.WriteDownload(Running));
 
-                Assert.Equal(new[] { "1.0.0" }, Kept(h));
+                Assert.Equal(new[] { "0.9.0", "1.0.0" }, h.KeptUpdaemonVersions());
                 Assert.NotEqual(linked, await Inode.OfAsync(h.Scope.GetUpdaemonBinaryPath(Running)));
                 Assert.Equal(h.Scope.GetUpdaemonBinaryPath(Running), h.UpdaemonLinkTarget());
             }
@@ -165,10 +149,10 @@ namespace Updaemon.Tests.Services
                 File.WriteAllText(h.Scope.UpdaemonCommandPath, "0.x");
                 Directory.CreateDirectory(Path.Combine(h.Scope.UpdaemonVersionsDirectory, "0.9.0"));
 
-                await h.VersionStore().PlaceCopyAsync(Next, Build(h, Next));
+                await h.VersionStore().PlaceCopyAsync(Next, h.WriteDownload(Next));
 
                 Assert.Equal(h.Scope.GetUpdaemonBinaryPath(Next), h.UpdaemonLinkTarget());
-                Assert.Equal(new[] { "1.1.0" }, Kept(h));
+                Assert.Equal(new[] { "1.1.0" }, h.KeptUpdaemonVersions());
             }
         }
 
@@ -205,7 +189,7 @@ namespace Updaemon.Tests.Services
             {
                 h.RunTheScopesOwnUpdaemon();
                 UpdaemonVersion version = overTheLinkedVersion ? Running : Next;
-                string source = Build(h, UpdaemonVersion.Of(1, 0, 9));
+                string source = h.WriteDownload(UpdaemonVersion.Of(1, 0, 9));
                 IReadOnlyList<string> before = h.Snapshot();
 
                 UnrunnableBuildException failure = await Assert.ThrowsAsync<UnrunnableBuildException>(() => h.VersionStore().PlaceCopyAsync(version, source));
@@ -225,33 +209,42 @@ namespace Updaemon.Tests.Services
                 Directory.CreateDirectory(Path.GetDirectoryName(binary)!);
                 File.WriteAllText(binary + ".partial", "part");
 
-                await h.VersionStore().PlaceCopyAsync(Next, Build(h, Next));
+                await h.VersionStore().PlaceCopyAsync(Next, h.WriteDownload(Next));
 
                 Assert.Equal(new[] { binary }, Directory.GetFileSystemEntries(Path.GetDirectoryName(binary)!));
                 Assert.Equal($"#!/bin/sh\necho {Next}\n", File.ReadAllText(binary));
             }
         }
 
+        public static TheoryData<string> Placements => new TheoryData<string> { "another version", "the linked version", "the first version" };
+
         [SkippableTheory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public async Task PlaceCopyAsync_CommandCannotBeLinked_LeavesItLeadingWhereItDid(bool theLinkedVersion)
+        [MemberData(nameof(Placements))]
+        public async Task PlaceCopyAsync_CommandCannotBeLinked_LeavesItLeadingWhereItDid(string placed)
         {
             Unwritable.SkipUnderRoot();
             using (AppHarness h = new AppHarness())
             {
-                h.RunTheScopesOwnUpdaemon();
-                UpdaemonVersion version = theLinkedVersion ? Running : Next;
-                string source = Build(h, version);
+                // As /opt and /usr/local/bin are there before updaemon is.
+                Directory.CreateDirectory(h.Scope.AppsDirectory);
+                Directory.CreateDirectory(h.Scope.BinDirectory);
+                if (placed != "the first version")
+                {
+                    h.RunTheScopesOwnUpdaemon();
+                }
+
+                UpdaemonVersion version = placed == "the linked version" ? Running : Next;
+                string source = h.WriteDownload(version);
+                IReadOnlyList<string> before = h.Snapshot();
 
                 using (Unwritable.Make(h.Scope.BinDirectory))
                 {
                     await Assert.ThrowsAsync<IOException>(() => h.VersionStore().PlaceCopyAsync(version, source));
                 }
 
-                Assert.Equal(h.Scope.GetUpdaemonBinaryPath(Running), h.UpdaemonLinkTarget());
-                // A version never linked leaves no copy; the one the command leads to stays, with the new build that ran.
-                Assert.Equal(new[] { "1.0.0" }, Kept(h));
+                // A version never linked leaves no copy, nor a directory for them; the one the command leads to
+                // stays, with the new build that ran.
+                h.AssertUnchangedSince(before);
             }
         }
     }

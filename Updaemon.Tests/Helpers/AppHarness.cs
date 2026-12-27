@@ -130,10 +130,43 @@ namespace Updaemon.Tests.Helpers
         {
             string binary = Scope.GetUpdaemonBinaryPath(RunningVersion);
             WriteUpdaemonBuild(binary, RunningVersion);
-            Directory.CreateDirectory(Scope.BinDirectory);
-            File.CreateSymbolicLink(Scope.UpdaemonCommandPath, binary);
+            LinkUpdaemonCommand(binary);
             Executable = new RunningExecutable(binary);
         }
+
+        /// <summary>Runs the updaemon under test from <see cref="WriteDownload(UpdaemonVersion)"/>, as install.sh runs the build it downloaded.</summary>
+        public string RunFromADownload(UpdaemonVersion printed)
+        {
+            string download = WriteDownload(printed);
+            Executable = new RunningExecutable(download);
+            return download;
+        }
+
+        /// <summary>
+        /// Writes a build of updaemon that prints <paramref name="printed"/> outside the scope, as a download to a temp
+        /// folder is. Only its owner may run it: placing it lets everyone.
+        /// </summary>
+        public string WriteDownload(UpdaemonVersion printed) => WriteDownload(Root, printed);
+
+        /// <inheritdoc cref="WriteDownload(UpdaemonVersion)"/>
+        public static string WriteDownload(string root, UpdaemonVersion printed)
+        {
+            string download = Path.Combine(root, "download", "updaemon");
+            WriteUpdaemonBuild(download, printed);
+            File.SetUnixFileMode(download, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            return download;
+        }
+
+        /// <summary>Links the scope's <c>updaemon</c> command to <paramref name="target"/>, as a placement or a hand does.</summary>
+        public void LinkUpdaemonCommand(string target)
+        {
+            Directory.CreateDirectory(Scope.BinDirectory);
+            File.CreateSymbolicLink(Scope.UpdaemonCommandPath, target);
+        }
+
+        /// <summary>The names of what is in updaemon's own versions directory: the versions kept, and anything left beside them.</summary>
+        public IReadOnlyList<string> KeptUpdaemonVersions() =>
+            Directory.GetFileSystemEntries(Scope.UpdaemonVersionsDirectory).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal).ToList();
 
         /// <summary>Writes a build of updaemon at <paramref name="path"/>: a script that prints <paramref name="version"/>, as <c>--version</c> does.</summary>
         public static void WriteUpdaemonBuild(string path, UpdaemonVersion version)

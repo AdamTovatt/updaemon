@@ -39,8 +39,9 @@ namespace Updaemon.Conversion
             }
 
             // Once the command leads into the new directory, or never led into the former one, nothing there runs.
-            LinkedUpdaemon? linked = await _versionStore.FindLinkedInAsync(Former, cancellationToken);
-            if (linked == null && await _versionStore.LeadsThroughAsync(Former, cancellationToken))
+            UpdaemonCommandTarget command = await _versionStore.ReadCommandTargetAsync(cancellationToken);
+            LinkedUpdaemon? linked = command.VersionIn(Former);
+            if (linked == null && command.LeadsThrough(Former))
             {
                 // Only a link made by hand leads there in a shape updaemon does not write; removing it would break the command.
                 string kept = $"{Former} stays: {_scope.UpdaemonCommandPath} leads into it, but not to a version kept there.";

@@ -142,6 +142,7 @@ namespace Updaemon
             services.AddTransient<LogsCommand>();
             services.AddTransient<DistInstallCommand>();
             services.AddTransient<SelfUpdateCommand>();
+            services.AddTransient<SelfInstallCommand>();
             services.AddTransient<DistListCommand>();
             services.AddTransient<SecretSetCommand>();
             services.AddTransient<TimerCommand>();
