@@ -19,20 +19,24 @@ namespace Updaemon.Services
         private static readonly TimeSpan LongestCheckStep = TimeSpan.FromHours(1);
 
         private readonly UpdaemonScope _scope;
+        private readonly Systemctl _systemctl;
         private readonly string _timerUnitName;
         private readonly string _timerUnitPath;
         private readonly string _serviceUnitPath;
 
         public LinuxTimerManager(UpdaemonScope scope)
+            : this(scope, new Systemctl(scope))
+        {
+        }
+
+        internal LinuxTimerManager(UpdaemonScope scope, Systemctl systemctl)
         {
             _scope = scope;
-            Systemctl = new Systemctl(scope);
+            _systemctl = systemctl;
             _timerUnitName = scope.TimerLabel + ".timer";
             _timerUnitPath = Path.Combine(scope.UnitDirectory, _timerUnitName);
             _serviceUnitPath = Path.Combine(scope.UnitDirectory, scope.TimerLabel + ".service");
         }
-
-        internal Systemctl Systemctl { get; init; }
 
         /// <summary>
         /// Sets the timer or, when it cannot be started, puts back the previous one, or none where there was
@@ -40,21 +44,21 @@ namespace Updaemon.Services
         /// </summary>
         public async Task SetTimerAsync(TimeSpan interval, ReachableServiceManager reachable, CancellationToken cancellationToken = default)
         {
-            TimerSnapshot? previous = await CaptureAsync(cancellationToken);
+            TimerSnapshot previous = await CaptureAsync(cancellationToken);
 
             try
             {
                 await WriteUnitsAsync(BuildTimerUnit(interval), BuildServiceUnit(_scope.UpdaemonCommandPath), cancellationToken);
-                await Systemctl.RunAndCheckAsync(cancellationToken, "enable", _timerUnitName);
+                await _systemctl.RunAndCheckAsync(cancellationToken, "enable", _timerUnitName);
                 // Not 'start', which does nothing to a timer that runs: a replaced one is to count from when it was set.
-                await Systemctl.RunAndCheckAsync(cancellationToken, "restart", _timerUnitName);
+                await _systemctl.RunAndCheckAsync(cancellationToken, "restart", _timerUnitName);
             }
             catch (Exception failure)
             {
                 try
                 {
                     // Also when the run was cancelled, so not cancelled itself.
-                    await (previous == null ? RemoveTimerAsync(reachable, CancellationToken.None) : RestoreAsync(previous, CancellationToken.None));
+                    await RestoreAsync(previous, reachable, CancellationToken.None);
                 }
                 catch (Exception ex)
                 {
@@ -67,45 +71,65 @@ namespace Updaemon.Services
                 }
 
                 throw new InvalidOperationException(
-                    $"{failure.Message.TrimEnd('.')}. {(previous == null ? "The update timer is off, as before." : "The update timer is back as it was.")}", failure);
+                    $"{failure.Message.TrimEnd('.')}. {(previous.TimerUnit == null ? "The update timer is off, as before." : "The update timer is back as it was.")}", failure);
             }
         }
 
-        /// <summary>A timer as it was before it is replaced. systemd enables and runs a unit independently of each other.</summary>
-        private sealed record TimerSnapshot(string TimerUnit, string? ServiceUnit, bool IsEnabled, bool IsActive);
+        /// <summary>
+        /// The units as they were before the timer is set, each null when there was none, and what systemd made
+        /// of the timer: it enables and runs a unit independently of each other.
+        /// </summary>
+        private sealed record TimerSnapshot(string? TimerUnit, string? ServiceUnit, bool IsEnabled, bool IsActive);
 
-        /// <summary>Null when there is no timer.</summary>
-        private async Task<TimerSnapshot?> CaptureAsync(CancellationToken cancellationToken)
+        private async Task<TimerSnapshot> CaptureAsync(CancellationToken cancellationToken)
         {
-            return await ReadIfThereAsync(_timerUnitPath, cancellationToken) is string timerUnit
-                ? new TimerSnapshot(
-                    timerUnit,
-                    await ReadIfThereAsync(_serviceUnitPath, cancellationToken),
-                    await IsTimerEnabledAsync(cancellationToken),
-                    (await Systemctl.GetStateAsync(_timerUnitName, cancellationToken)).IsActive)
-                : null;
+            string? timerUnit = await ReadIfThereAsync(_timerUnitPath, cancellationToken);
+            return new TimerSnapshot(
+                timerUnit,
+                await ReadIfThereAsync(_serviceUnitPath, cancellationToken),
+                timerUnit != null && await IsTimerEnabledAsync(cancellationToken),
+                timerUnit != null && (await _systemctl.GetStateAsync(_timerUnitName, cancellationToken)).IsActive);
         }
 
-        private async Task RestoreAsync(TimerSnapshot snapshot, CancellationToken cancellationToken)
+        /// <summary>
+        /// A timer enabled only until the next boot comes back enabled for good. updaemon never enables one that
+        /// way, and one that is on is meant to stay on.
+        /// </summary>
+        private async Task RestoreAsync(TimerSnapshot snapshot, ReachableServiceManager reachable, CancellationToken cancellationToken)
         {
-            await WriteUnitsAsync(snapshot.TimerUnit, snapshot.ServiceUnit, cancellationToken);
-            await Systemctl.RunAndCheckAsync(cancellationToken, snapshot.IsEnabled ? "enable" : "disable", _timerUnitName);
-            await Systemctl.RunAndCheckAsync(cancellationToken, snapshot.IsActive ? "restart" : "stop", _timerUnitName);
-        }
-
-        private async Task WriteUnitsAsync(string timerUnit, string? serviceUnit, CancellationToken cancellationToken)
-        {
-            if (serviceUnit == null)
+            if (snapshot.TimerUnit == null)
             {
-                File.Delete(_serviceUnitPath);
+                await RemoveTimerAsync(reachable, cancellationToken);
+                if (snapshot.ServiceUnit != null)
+                {
+                    await WriteUnitsAsync(timerUnit: null, snapshot.ServiceUnit, cancellationToken);
+                }
+
+                return;
+            }
+
+            await WriteUnitsAsync(snapshot.TimerUnit, snapshot.ServiceUnit, cancellationToken);
+            await _systemctl.RunAndCheckAsync(cancellationToken, snapshot.IsEnabled ? "enable" : "disable", _timerUnitName);
+            await _systemctl.RunAndCheckAsync(cancellationToken, snapshot.IsActive ? "restart" : "stop", _timerUnitName);
+        }
+
+        private async Task WriteUnitsAsync(string? timerUnit, string? serviceUnit, CancellationToken cancellationToken)
+        {
+            await WriteOrDeleteAsync(_serviceUnitPath, serviceUnit, cancellationToken);
+            await WriteOrDeleteAsync(_timerUnitPath, timerUnit, cancellationToken);
+            await _systemctl.RunAndCheckAsync(cancellationToken, "daemon-reload");
+        }
+
+        private static async Task WriteOrDeleteAsync(string path, string? unit, CancellationToken cancellationToken)
+        {
+            if (unit == null)
+            {
+                File.Delete(path);
             }
             else
             {
-                await AtomicFile.WriteAsync(_serviceUnitPath, serviceUnit, AtomicFile.Readable, cancellationToken);
+                await AtomicFile.WriteAsync(path, unit, AtomicFile.Readable, cancellationToken);
             }
-
-            await AtomicFile.WriteAsync(_timerUnitPath, timerUnit, AtomicFile.Readable, cancellationToken);
-            await Systemctl.RunAndCheckAsync(cancellationToken, "daemon-reload");
         }
 
         private static async Task<string?> ReadIfThereAsync(string path, CancellationToken cancellationToken) =>
@@ -114,27 +138,25 @@ namespace Updaemon.Services
         public async Task RemoveTimerAsync(ReachableServiceManager reachable, CancellationToken cancellationToken = default)
         {
             // Either fails for a timer that does not exist, which is fine; not for one that then still runs or is enabled.
-            ProcessRunner.Result stop = await Systemctl.RunAsync(cancellationToken, "stop", _timerUnitName);
-            if (!stop.Success && (await Systemctl.GetStateAsync(_timerUnitName, cancellationToken)).IsActive)
+            ProcessRunner.Result stop = await _systemctl.RunAsync(cancellationToken, "stop", _timerUnitName);
+            if (!stop.Success && (await _systemctl.GetStateAsync(_timerUnitName, cancellationToken)).IsActive)
             {
                 throw new InvalidOperationException($"The update timer could not be stopped: {stop.StdErr.Trim()}");
             }
 
-            ProcessRunner.Result disable = await Systemctl.RunAsync(cancellationToken, "disable", _timerUnitName);
+            ProcessRunner.Result disable = await _systemctl.RunAsync(cancellationToken, "disable", _timerUnitName);
             if (!disable.Success && await IsTimerEnabledAsync(cancellationToken))
             {
                 throw new InvalidOperationException($"The update timer could not be disabled: {disable.StdErr.Trim()}");
             }
 
-            File.Delete(_timerUnitPath);
-            File.Delete(_serviceUnitPath);
-            await Systemctl.RunAndCheckAsync(cancellationToken, "daemon-reload");
+            await WriteUnitsAsync(timerUnit: null, serviceUnit: null, cancellationToken);
         }
 
         /// <summary>A timer never set has no unit, so is not enabled.</summary>
         public async Task<bool> IsTimerEnabledAsync(CancellationToken cancellationToken = default)
         {
-            return await Systemctl.IsEnabledAsync(_timerUnitName, cancellationToken) ?? false;
+            return await _systemctl.IsEnabledAsync(_timerUnitName, cancellationToken) ?? false;
         }
 
         public async Task<TimeSpan?> GetCurrentIntervalAsync(CancellationToken cancellationToken = default)
@@ -252,7 +274,7 @@ namespace Updaemon.Services
                 [Timer]
                 OnActiveSec=5m
                 OnUnitActiveSec={TimerInterval.Format(step)}
-                AccuracySec={(long)accuracy.TotalMilliseconds}ms
+                AccuracySec={Math.Ceiling(accuracy.TotalMilliseconds)}ms
                 {IntervalKey}={TimerInterval.Format(interval)}
 
                 [Install]

@@ -194,7 +194,7 @@ Without an app named, and while self-update is on, `update` ends by updating Git
 
 A full disk or an unwritable directory fails the app or extension in question: its current version stays, nothing of the new one is left, and the error names the path that could not be written.
 
-`status` shows the last run without an app named: when it finished, whether the timer started it, and what failed and why. Each such run replaces that record. Updating one app or extension leaves it as it is, except that it clears the failures of what did not fail. Removing an app or extension clears its failures too.
+`status` shows the last run without an app named: when it finished, whether the timer started it, and what failed and why. Each such run replaces that record; one the timer starts that finds no update due (see [timer](#timer)) changes nothing and succeeds. Updating one app or extension leaves it as it is, except that it clears the failures of what did not fail. Removing an app or extension clears its failures too.
 
 ### rollback
 
@@ -274,7 +274,7 @@ Updates everything every `interval` (`30s`, `10m`, `1h`, `1d`) with `updaemon up
 
 On Linux, the timer fires 5 minutes after it starts, and then checks once per interval, counted from when its last check started, whatever the time of day. An interval of more than an hour is split into equal steps of at most an hour, so `1d` checks every hour and `90m` every 45 minutes. It starts when it is set and at boot; a user's own timer starts with that user's service manager, so at login unless lingering is on. Each check runs the command with `--if-due` added, which does nothing until an interval has passed since the last run without an app named started, whoever started that. A tenth of the interval, at most a minute, is allowed for the timer not being exact. So a machine that was off past its interval updates 5 minutes after the timer starts, and setting the timer again triggers no update that isn't due. The timer counts again from a check that found nothing due, so a reboot can put the next update off by up to one step.
 
-If the timer cannot be started, the command fails after trying to put the previous one back, or to remove the new one where there was none; if that fails too, it reports both. A timer set by updaemon 1.2.0 or earlier keeps running at fixed times of the day until it is set again; one of 24 hours or more never ran, as systemd refused it, so set it again.
+If the timer cannot be started on Linux, the command fails after trying to put the previous one back, or to remove the new one where there was none; if that fails too, it reports both. A timer set by updaemon 1.2.0 or earlier keeps running at fixed times of the day until it is set again; one of 24 hours or more never ran, as systemd refused it, so set it again.
 
 ### self-update
 

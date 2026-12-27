@@ -211,11 +211,13 @@ namespace Updaemon.Tests.Commands
                 h.RunTheScopesOwnUpdaemon();
                 h.Releases.LatestFailure = new HttpRequestException("no network");
 
+                DateTimeOffset started = h.Time.GetUtcNow();
+
                 await h.Update().ExecuteAsync(args);
 
                 UpdateRun run = (await h.RunLog.LoadAsync())!;
                 Assert.Equal(h.Time.GetUtcNow(), run.FinishedAt);
-                Assert.True(run.StartedAt <= run.FinishedAt);
+                Assert.Equal(started, run.StartedAt);
                 Assert.Equal(startedBy, run.StartedBy);
                 const string oldManifest = "Invalid updaemon.json: it uses the old format ('executablePath'). Use 'executable' plus 'command' and/or 'service'; see PublishingWithUpdaemon.md.";
                 const string missingPlugin = "the plugin 'gone' is not installed and is not in the plugin registry (github). Install it with 'updaemon dist-install --as gone <url>'.";
