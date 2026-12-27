@@ -31,6 +31,8 @@ namespace Updaemon.Commands
 
         public bool ChangesState(string[] args) => false;
 
+        public bool NeedsCurrentLayout(string[] args) => true;
+
         public async Task<int> ExecuteAsync(string[] args, CancellationToken cancellationToken = default)
         {
             IReadOnlyDictionary<string, InstalledPluginInfo> plugins = await _configManager.GetAllPluginsAsync(cancellationToken);

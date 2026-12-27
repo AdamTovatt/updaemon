@@ -29,6 +29,8 @@ namespace Updaemon.Commands
         /// <summary>Plain 'self-update' only shows whether it is on.</summary>
         public bool ChangesState(string[] args) => args.Length > 0;
 
+        public bool NeedsCurrentLayout(string[] args) => true;
+
         public async Task<int> ExecuteAsync(string[] args, CancellationToken cancellationToken = default)
         {
             ArgumentParser parser = new ArgumentParser(args);

@@ -95,7 +95,10 @@ namespace Updaemon.Tests.Helpers
         /// </summary>
         public RunningExecutable Executable { get; set; } = new RunningExecutable("/nonexistent/updaemon");
 
-        public SelfUpdater SelfUpdater() => new SelfUpdater(Scope, Config, Releases, new SymlinkManager(), Output, RunningVersion, Executable);
+        /// <summary>The store of updaemon's own versions, which sets modes for real: everyone must be able to run them.</summary>
+        public UpdaemonVersionStore VersionStore() => new UpdaemonVersionStore(Scope, new SymlinkManager(), new FilePermissionManager(Output));
+
+        public SelfUpdater SelfUpdater() => new SelfUpdater(Scope, Config, Releases, VersionStore(), Output, RunningVersion, Executable);
 
         /// <summary>Runs <paramref name="updater"/> (the default one when null) as an update run does; true when nothing failed.</summary>
         public async Task<bool> SelfUpdateAsync(SelfUpdater? updater = null)
@@ -113,8 +116,11 @@ namespace Updaemon.Tests.Helpers
             return failures.All.Count == 0;
         }
 
-        public SelfUpdater SelfUpdater(TimeSpan smokeRunTimeout) =>
-            new SelfUpdater(Scope, Config, Releases, new SymlinkManager(), Output, RunningVersion, Executable) { SmokeRunTimeout = smokeRunTimeout };
+        public SelfUpdater SelfUpdater(TimeSpan smokeRunTimeout)
+        {
+            UpdaemonVersionStore versionStore = new UpdaemonVersionStore(Scope, new SymlinkManager(), new FilePermissionManager(Output)) { SmokeRunTimeout = smokeRunTimeout };
+            return new SelfUpdater(Scope, Config, Releases, versionStore, Output, RunningVersion, Executable);
+        }
 
         /// <summary>
         /// Installs <see cref="RunningVersion"/> as the scope's updaemon, as install.sh does, and runs
@@ -123,13 +129,22 @@ namespace Updaemon.Tests.Helpers
         public void RunTheScopesOwnUpdaemon()
         {
             string binary = Scope.GetUpdaemonBinaryPath(RunningVersion);
-            Directory.CreateDirectory(Path.GetDirectoryName(binary)!);
-            File.WriteAllText(binary, $"#!/bin/sh\necho {RunningVersion}\n");
-            File.SetUnixFileMode(binary, AtomicFile.Executable);
+            WriteUpdaemonBuild(binary, RunningVersion);
             Directory.CreateDirectory(Scope.BinDirectory);
             File.CreateSymbolicLink(Scope.UpdaemonCommandPath, binary);
             Executable = new RunningExecutable(binary);
         }
+
+        /// <summary>Writes a build of updaemon at <paramref name="path"/>: a script that prints <paramref name="version"/>, as <c>--version</c> does.</summary>
+        public static void WriteUpdaemonBuild(string path, UpdaemonVersion version)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, $"#!/bin/sh\necho {version}\n");
+            File.SetUnixFileMode(path, AtomicFile.Executable);
+        }
+
+        /// <summary>Where the scope's <c>updaemon</c> command links to, one step; null when it is no link.</summary>
+        public string? UpdaemonLinkTarget() => File.ResolveLinkTarget(Scope.UpdaemonCommandPath, returnFinalTarget: false)?.FullName;
 
         public GitHubPluginUrlResolver PluginUrlResolver { get; }
 
@@ -255,6 +270,10 @@ namespace Updaemon.Tests.Helpers
 
         public ZeroXConverter Converter() => new ZeroXConverter(
             Scope, Config, Versions, Deployer, ServiceManager, Timer, new ExecutableDetector(), new SymlinkManager(), Permissions, Files, Plugins, PluginUrlResolver, Output);
+
+        public UpdaemonVersionsMove VersionsMove() => new UpdaemonVersionsMove(Scope, VersionStore(), Output);
+
+        public MigrateCommand Migrate() => new MigrateCommand(new LayoutUpgrades(Converter(), VersionsMove()), Output);
 
         /// <summary>Every check a host was asked to run, in order.</summary>
         internal List<ProcessInvocation> Checks { get; } = new List<ProcessInvocation>();

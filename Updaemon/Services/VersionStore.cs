@@ -107,7 +107,7 @@ namespace Updaemon.Services
             }
             catch
             {
-                TryDelete(partialDirectory);
+                Files.TryDelete(() => Files.DeleteDirectoryIfExists(partialDirectory));
                 DeleteEmptyDirectories(location);
                 throw;
             }
@@ -202,7 +202,8 @@ namespace Updaemon.Services
                 return;
             }
 
-            TryDelete(GetVersionDirectory(name, version));
+            // A leftover is replaced on the next attempt.
+            Files.TryDelete(() => Files.DeleteDirectoryIfExists(GetVersionDirectory(name, version)));
             DeleteEmptyDirectories(_scope.Locate(name));
         }
 
@@ -262,19 +263,6 @@ namespace Updaemon.Services
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // Best effort, as for the version itself.
-            }
-        }
-
-        /// <summary>For cleaning up a version that was never activated: a leftover is replaced on the next attempt.</summary>
-        private static void TryDelete(string directory)
-        {
-            try
-            {
-                Files.DeleteDirectoryIfExists(directory);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Best effort, see above.
             }
         }
     }

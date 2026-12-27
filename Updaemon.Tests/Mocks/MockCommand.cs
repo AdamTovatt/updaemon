@@ -21,6 +21,18 @@ namespace Updaemon.Tests.Mocks
             ChangesStateArgs = args;
             return Changes;
         }
+
+        /// <summary>What <see cref="NeedsCurrentLayout"/> answers, whatever the arguments.</summary>
+        public bool NeedsLayout { get; set; } = true;
+
+        /// <summary>The arguments <see cref="NeedsCurrentLayout"/> was last asked about.</summary>
+        public string[]? NeedsCurrentLayoutArgs { get; private set; }
+
+        public bool NeedsCurrentLayout(string[] args)
+        {
+            NeedsCurrentLayoutArgs = args;
+            return NeedsLayout;
+        }
         public string DetailedHelp { get; set; } = "Mock command help";
         public string[]? ReceivedArgs { get; private set; }
         public int ReturnCode { get; set; } = 0;

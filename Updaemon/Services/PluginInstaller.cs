@@ -2,6 +2,7 @@ using System.Net;
 using Updaemon.Common.Models;
 using Updaemon.Configuration;
 using Updaemon.Interfaces;
+using Updaemon.IO;
 using Updaemon.Models;
 
 namespace Updaemon.Services
@@ -81,7 +82,8 @@ namespace Updaemon.Services
                 // Only once the config points at the new binary, so a failed save leaves the old one usable.
                 if (existing != null && existing.Path != pluginPath)
                 {
-                    TryDelete(existing.Path);
+                    // Best effort: a leftover file does not affect the installed plugin.
+                    Files.TryDelete(() => Files.DeleteIfExists(existing.Path));
                 }
 
                 return new PluginInstallResult
@@ -93,7 +95,7 @@ namespace Updaemon.Services
             }
             finally
             {
-                TryDelete(download.TempFilePath);
+                Files.TryDelete(() => Files.DeleteIfExists(download.TempFilePath));
             }
         }
 
@@ -129,21 +131,6 @@ namespace Updaemon.Services
         {
             string fileName = Path.GetFileName(address.LocalPath);
             return string.IsNullOrEmpty(fileName) ? "distribution-plugin" : fileName;
-        }
-
-        private static void TryDelete(string path)
-        {
-            try
-            {
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
-            }
-            catch
-            {
-                // Best effort: a leftover file does not affect the installed plugin.
-            }
         }
     }
 }

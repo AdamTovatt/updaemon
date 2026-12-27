@@ -41,6 +41,8 @@ namespace Updaemon.Commands
         /// <summary>Plain 'timer' only shows it.</summary>
         public bool ChangesState(string[] args) => args.Length > 0;
 
+        public bool NeedsCurrentLayout(string[] args) => true;
+
         public async Task<int> ExecuteAsync(string[] args, CancellationToken cancellationToken = default)
         {
             ArgumentParser parser = new ArgumentParser(args, KeepOption);

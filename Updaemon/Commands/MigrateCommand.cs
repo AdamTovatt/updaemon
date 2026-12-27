@@ -1,31 +1,32 @@
-using Updaemon.Configuration;
+using Updaemon.Conversion;
 using Updaemon.Interfaces;
 
 namespace Updaemon.Commands
 {
     /// <summary>
-    /// Handles the 'migrate' command: converts what is left of an updaemon 0.x setup, or previews it.
+    /// Handles the 'migrate' command: runs every upgrade of the scope's layout that is left to do, or previews them.
     /// </summary>
     public class MigrateCommand : ICommand
     {
-        private readonly IZeroXConverter _converter;
+        private readonly LayoutUpgrades _upgrades;
         private readonly IOutputWriter _outputWriter;
-        private readonly UpdaemonScope _scope;
 
-        public MigrateCommand(IZeroXConverter converter, IOutputWriter outputWriter, UpdaemonScope scope)
+        public MigrateCommand(LayoutUpgrades upgrades, IOutputWriter outputWriter)
         {
-            _converter = converter;
+            _upgrades = upgrades;
             _outputWriter = outputWriter;
-            _scope = scope;
         }
 
         public string Name => "migrate";
 
-        public string Description => "Convert an updaemon 0.x setup";
+        public string Description => "Convert an updaemon 0.x setup and move updaemon's own versions";
 
         public string Usage => "updaemon migrate [--dry-run]";
 
         public bool ChangesState(string[] args) => true;
+
+        /// <summary>It runs the layout upgrades itself, a dry run without changing anything.</summary>
+        public bool NeedsCurrentLayout(string[] args) => false;
 
         public async Task<int> ExecuteAsync(string[] args, CancellationToken cancellationToken = default)
         {
@@ -40,12 +41,14 @@ namespace Updaemon.Commands
                 return _outputWriter.FailUsage(this);
             }
 
-            if (!_scope.IsSystem)
+            bool dryRun = parser.HasFlag("--dry-run");
+            bool allUpgraded = await _upgrades.RunAllAsync(dryRun, cancellationToken);
+            if (dryRun)
             {
-                return _outputWriter.Fail("an updaemon 0.x setup is system-wide; run 'sudo updaemon migrate'.");
+                _outputWriter.WriteLine("Nothing was changed.");
             }
 
-            return await _converter.RunAsync(parser.HasFlag("--dry-run"), cancellationToken) ? 0 : 1;
+            return allUpgraded ? 0 : 1;
         }
 
         public string GetDetailedHelp()
@@ -57,9 +60,12 @@ namespace Updaemon.Commands
                   updaemon migrate [--dry-run]
 
                 Description:
-                  Converts an updaemon 0.x setup. You rarely need to: the first command run
-                  with sudo converts it by itself. This command previews the conversion, and
-                  converts what an earlier one left out.
+                  Upgrades what an older updaemon left in this scope, in order: converts an
+                  updaemon 0.x setup, then moves updaemon's own versions from versions/ under
+                  the scope's root to the updaemon directory beside the apps. You rarely need
+                  to: the first command run in the scope (with sudo for a 0.x setup) does both
+                  by itself. This command previews them, and converts what an earlier
+                  conversion left out.
 
                   Each 0.x service or CLI tool becomes an app that keeps its versions, its
                   restart setting, as settings its unit's Environment= lines (on macOS, its
@@ -74,8 +80,11 @@ namespace Updaemon.Commands
                   What the conversion replaces is kept in the 0.x-backup directory beside
                   config.json.
 
+                  Of updaemon's own versions, only the one the updaemon command leads to is
+                  moved; the old directory is then removed with the others.
+
                 Options:
-                  --dry-run   Show what would be converted, and change nothing.
+                  --dry-run   Show what would be done, and change nothing.
 
                 Examples:
                   sudo updaemon migrate --dry-run

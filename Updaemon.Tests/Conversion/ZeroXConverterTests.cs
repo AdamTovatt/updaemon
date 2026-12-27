@@ -599,7 +599,6 @@ namespace Updaemon.Tests.Conversion
                         "  convert my-api (service) at 1.0.0, with the settings API_URL, LOG_LEVEL",
                         "  convert ripgrep (command) at 14.0.0",
                         "  rewrite the update timer, keeping its interval of 01:00:00",
-                        "Nothing was changed.",
                     },
                     h.Output.Messages);
                 Assert.Equal(zeroXConfig, File.ReadAllText(h.Scope.ConfigFilePath));
@@ -631,7 +630,6 @@ namespace Updaemon.Tests.Conversion
                         $"    its drop-in {secrets} stays in place and still sets After; the variable DB_PASSWORD",
                         $"    its drop-in {runAs} overrides its unit's User=api, so it runs as pi, as before",
                         "  convert ripgrep (command) at 14.0.0",
-                        "Nothing was changed.",
                     },
                     h.Output.Messages);
             }
@@ -671,6 +669,23 @@ namespace Updaemon.Tests.Conversion
                 ZeroXLayout.Write(h);
 
                 Assert.False(h.Converter().IsPending());
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task RunAsync_UserScope_SaysA0xSetupIsConvertedWithSudoAndChangesNothing(bool dryRun)
+        {
+            using (AppHarness h = new AppHarness(isSystem: false))
+            {
+                ZeroXLayout.Write(h);
+                IReadOnlyList<string> before = h.Snapshot();
+
+                Assert.True(await h.Converter().RunAsync(dryRun));
+
+                Assert.Equal(new[] { "An updaemon 0.x setup is system-wide; convert one with 'sudo updaemon migrate'." }, h.Output.Messages);
+                h.AssertUnchangedSince(before);
             }
         }
 

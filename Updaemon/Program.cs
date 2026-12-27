@@ -112,6 +112,7 @@ namespace Updaemon
             services.AddSingleton(UpdaemonVersion.Current);
             services.AddSingleton(RunningExecutable.Current);
             services.AddSingleton<IUpdaemonReleases, GitHubUpdaemonReleases>();
+            services.AddSingleton<UpdaemonVersionStore>();
             services.AddTransient<SelfUpdater>();
             services.AddSingleton<IGitHubPluginReleases, GitHubPluginReleases>();
             services.AddTransient<GitHubPluginUpdater>();
@@ -145,7 +146,9 @@ namespace Updaemon
             services.AddTransient<SecretSetCommand>();
             services.AddTransient<TimerCommand>();
             services.AddTransient<MigrateCommand>();
-            services.AddTransient<IZeroXConverter, ZeroXConverter>();
+            services.AddTransient<ZeroXConverter>();
+            services.AddTransient<UpdaemonVersionsMove>();
+            services.AddTransient<LayoutUpgrades>();
 
             // Command infrastructure
             services.AddSingleton<ICommandFactory, CommandFactory>();

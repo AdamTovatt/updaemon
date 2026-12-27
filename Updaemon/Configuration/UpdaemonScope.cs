@@ -65,10 +65,19 @@ namespace Updaemon.Configuration
         /// <summary>The <c>updaemon</c> command: a link to one of the versions in <see cref="UpdaemonVersionsDirectory"/>.</summary>
         public string UpdaemonCommandPath => Path.Combine(BinDirectory, "updaemon");
 
-        /// <summary>Updaemon's own versions, one directory each, installed by self-update and install.sh.</summary>
-        public string UpdaemonVersionsDirectory => Path.Combine(RootDirectory, "versions");
+        /// <summary>
+        /// Updaemon's own versions, one directory each, among the apps' under the name reserved for it: a file
+        /// created there gets the label of the apps' files, which systemd may run on an SELinux host.
+        /// </summary>
+        public string UpdaemonVersionsDirectory => GetAppDirectory(AppManifest.ReservedAppName);
 
-        public string GetUpdaemonBinaryPath(UpdaemonVersion release) => Path.Combine(UpdaemonVersionsDirectory, release.ToString(), "updaemon");
+        /// <summary>What updaemon's binary is called in each of its version directories.</summary>
+        public const string UpdaemonBinaryName = "updaemon";
+
+        public string GetUpdaemonBinaryPath(UpdaemonVersion release) => Path.Combine(UpdaemonVersionsDirectory, release.ToString(), UpdaemonBinaryName);
+
+        /// <summary>Where updaemon 1.3.0 and earlier kept their own versions, which systemd cannot run on an SELinux host.</summary>
+        public string FormerUpdaemonVersionsDirectory => Path.Combine(RootDirectory, "versions");
 
         /// <summary>The directories a state-changing command writes to.</summary>
         public IReadOnlyList<string> WritableDirectories => new[] { RootDirectory, AppsDirectory, BinDirectory, UnitDirectory };

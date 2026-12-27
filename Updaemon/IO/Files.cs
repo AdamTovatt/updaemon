@@ -20,5 +20,21 @@ namespace Updaemon.IO
                 Directory.Delete(path, recursive: true);
             }
         }
+
+        /// <summary>
+        /// Runs <paramref name="delete"/> as a best effort, for a leftover that does no harm and that a later run
+        /// replaces or deletes: what is not empty, not ours to delete or on a failing disk stays.
+        /// </summary>
+        public static void TryDelete(Action delete)
+        {
+            try
+            {
+                delete();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Left for a later run, as above.
+            }
+        }
     }
 }

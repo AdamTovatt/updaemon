@@ -22,5 +22,18 @@ namespace Updaemon.Tests.Helpers
                 UserName = "ada",
             };
         }
+
+        /// <summary>A real scope with each of its directories moved under <paramref name="root"/>: <c>/opt</c> becomes <c>&lt;root&gt;/opt</c>.</summary>
+        public static UpdaemonScope Under(string root, UpdaemonScope scope)
+        {
+            return scope with
+            {
+                RootDirectory = Path.Join(root, scope.RootDirectory),
+                AppsDirectory = Path.Join(root, scope.AppsDirectory),
+                BinDirectory = Path.Join(root, scope.BinDirectory),
+                UnitDirectory = Path.Join(root, scope.UnitDirectory),
+                LogDirectory = Path.Join(root, scope.LogDirectory),
+            };
+        }
     }
 }

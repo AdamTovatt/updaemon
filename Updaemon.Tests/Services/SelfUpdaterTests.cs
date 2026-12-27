@@ -22,14 +22,12 @@ namespace Updaemon.Tests.Services
             return h;
         }
 
-        private static string? LinkTarget(AppHarness h) => File.ResolveLinkTarget(h.Scope.UpdaemonCommandPath, returnFinalTarget: false)?.FullName;
-
         private static string NextDirectory(AppHarness h) => Path.GetDirectoryName(h.Scope.GetUpdaemonBinaryPath(Next))!;
 
         /// <summary>The old version is still linked, nothing of the new one is left, and the error names why.</summary>
         private static void AssertKeptTheOldOne(AppHarness h, string problem)
         {
-            Assert.Equal(h.Scope.GetUpdaemonBinaryPath(Running), LinkTarget(h));
+            Assert.Equal(h.Scope.GetUpdaemonBinaryPath(Running), h.UpdaemonLinkTarget());
             Assert.False(Directory.Exists(NextDirectory(h)));
             Assert.Equal(new[] { $"Error: updaemon: updating to 1.1.0 failed: {problem}. 1.0.0 stays." }, h.Output.Errors);
         }
@@ -44,7 +42,7 @@ namespace Updaemon.Tests.Services
                 bool succeeded = await h.SelfUpdateAsync();
 
                 Assert.True(succeeded);
-                Assert.Equal(h.Scope.GetUpdaemonBinaryPath(Next), LinkTarget(h));
+                Assert.Equal(h.Scope.GetUpdaemonBinaryPath(Next), h.UpdaemonLinkTarget());
                 Assert.True(File.Exists(h.Scope.GetUpdaemonBinaryPath(Running)));
                 Assert.Contains("Updated updaemon from 1.0.0 to 1.1.0.", h.Output.Messages);
                 Assert.Empty(Directory.GetFiles(h.Scope.BinDirectory, "*.tmp"));
@@ -55,9 +53,13 @@ namespace Updaemon.Tests.Services
         [Fact]
         public async Task RunAsync_NewerRelease_LeavesItsDirectoryRunnableByEveryone()
         {
-            // Proven under 'umask 077', where a directory is otherwise created 700.
             using (AppHarness h = ScopeRunningItsOwnUpdaemon())
             {
+                // As root's umask can leave them.
+                UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+                Directory.CreateDirectory(NextDirectory(h));
+                File.SetUnixFileMode(NextDirectory(h), ownerOnly);
+                File.SetUnixFileMode(h.Scope.UpdaemonVersionsDirectory, ownerOnly);
                 h.Releases.Publish(Next);
 
                 await h.SelfUpdateAsync();
@@ -73,7 +75,7 @@ namespace Updaemon.Tests.Services
             using (AppHarness h = ScopeRunningItsOwnUpdaemon())
             {
                 string older = Path.Combine(h.Scope.UpdaemonVersionsDirectory, "0.9.0");
-                string notAVersion = Path.Combine(h.Scope.UpdaemonVersionsDirectory, "leftover");
+                string notAVersion = Path.Combine(h.Scope.UpdaemonVersionsDirectory, "notes");
                 Directory.CreateDirectory(older);
                 Directory.CreateDirectory(notAVersion);
                 h.Releases.Publish(Next);
@@ -81,7 +83,7 @@ namespace Updaemon.Tests.Services
                 await h.SelfUpdateAsync();
 
                 Assert.False(Directory.Exists(older));
-                Assert.False(Directory.Exists(notAVersion));
+                Assert.True(Directory.Exists(notAVersion));
                 Assert.True(File.Exists(h.Scope.GetUpdaemonBinaryPath(Running)));
             }
         }
@@ -121,7 +123,7 @@ namespace Updaemon.Tests.Services
 
                 Assert.False(await h.SelfUpdateAsync());
 
-                Assert.Equal(h.Scope.GetUpdaemonBinaryPath(Running), LinkTarget(h));
+                Assert.Equal(h.Scope.GetUpdaemonBinaryPath(Running), h.UpdaemonLinkTarget());
                 Assert.False(Directory.Exists(NextDirectory(h)));
                 Assert.Contains(h.Output.Errors, e => e.StartsWith("Error: updaemon: updating to 1.1.0 failed: it does not run: "));
             }
@@ -179,7 +181,7 @@ namespace Updaemon.Tests.Services
 
                 Assert.False(await Unwritable.WhileAsync(h.Scope.BinDirectory, () => h.SelfUpdateAsync()));
 
-                Assert.Equal(h.Scope.GetUpdaemonBinaryPath(Running), LinkTarget(h));
+                Assert.Equal(h.Scope.GetUpdaemonBinaryPath(Running), h.UpdaemonLinkTarget());
                 Assert.False(Directory.Exists(NextDirectory(h)));
                 Assert.StartsWith(
                     $"Error: updaemon: updating to 1.1.0 failed: Could not point '{h.Scope.UpdaemonCommandPath}' at '{h.Scope.GetUpdaemonBinaryPath(Next)}': ",
@@ -264,7 +266,7 @@ namespace Updaemon.Tests.Services
         {
             using (AppHarness h = ScopeRunningItsOwnUpdaemon())
             {
-                string other = Path.Combine(h.Scope.RootDirectory, "other-updaemon");
+                string other = Path.Combine(h.Root, "other-updaemon");
                 File.WriteAllText(other, "");
                 h.Executable = new RunningExecutable(other);
                 h.Releases.Publish(Next);
@@ -291,7 +293,7 @@ namespace Updaemon.Tests.Services
 
                 Assert.True(await h.SelfUpdateAsync());
 
-                Assert.Equal(h.Scope.GetUpdaemonBinaryPath(Next), LinkTarget(h));
+                Assert.Equal(h.Scope.GetUpdaemonBinaryPath(Next), h.UpdaemonLinkTarget());
             }
         }
 
@@ -318,7 +320,7 @@ namespace Updaemon.Tests.Services
 
                 Assert.False(await h.SelfUpdateAsync());
 
-                Assert.Equal(h.Scope.GetUpdaemonBinaryPath(Running), LinkTarget(h));
+                Assert.Equal(h.Scope.GetUpdaemonBinaryPath(Running), h.UpdaemonLinkTarget());
                 Assert.Equal(new[] { "Error: updaemon: could not read its latest release: no network" }, h.Output.Errors);
             }
         }
