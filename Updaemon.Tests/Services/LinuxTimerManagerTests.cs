@@ -24,23 +24,31 @@ namespace Updaemon.Tests.Services
         }
 
         [Theory]
-        [InlineData("30s", "30s", "1500ms")]
-        [InlineData("45m", "45m", "30000ms")]
-        [InlineData("7h", "7h", "30000ms")]
-        [InlineData("24h", "1d", "30000ms")]
-        public void BuildTimerUnit_CountsTheIntervalFromTheLastRun(string interval, string expected, string accuracy)
+        [InlineData("30s", "30s", "1500ms", "30s")]
+        [InlineData("45m", "45m", "30000ms", "45m")]
+        [InlineData("1h", "1h", "30000ms", "1h")]
+        [InlineData("90m", "45m", "15000ms", "90m")]
+        [InlineData("7h", "1h", "4285ms", "7h")]
+        [InlineData("24h", "1h", "1250ms", "1d")]
+        [InlineData("3601s", "1801s", "15000ms", "3601s")]
+        public void BuildTimerUnit_ChecksInStepsOfAtMostAnHourAndRecordsTheInterval(string interval, string step, string accuracy, string recorded)
         {
             string unit = LinuxTimerManager.BuildTimerUnit(TimerInterval.Parse(interval)!.Value);
 
-            string[] timerSection = unit.Split('\n').SkipWhile(line => line != "[Timer]").Skip(1).TakeWhile(line => !line.StartsWith('[')).ToArray();
             Assert.Equal(
-                new[] { $"AccuracySec={accuracy}", "OnActiveSec=5m", $"OnUnitActiveSec={expected}" },
-                timerSection.Where(line => line.Length > 0).Order(StringComparer.Ordinal));
+                new[] { $"AccuracySec={accuracy}", "OnActiveSec=5m", $"OnUnitActiveSec={step}", $"X-UpdaemonInterval={recorded}" },
+                TimerSection(unit).Order(StringComparer.Ordinal));
         }
+
+        /// <summary>The lines of the unit's [Timer] section, a repeated one as often as it is there.</summary>
+        private static IReadOnlyList<string> TimerSection(string unit) => unit.Split('\n')
+            .SkipWhile(line => line != "[Timer]").Skip(1).TakeWhile(line => !line.StartsWith('['))
+            .Where(line => line.Length > 0).ToArray();
 
         [Theory]
         [InlineData("30s")]
         [InlineData("45m")]
+        [InlineData("90m")]
         [InlineData("7h")]
         [InlineData("24h")]
         [InlineData("1d")]
@@ -51,9 +59,48 @@ namespace Updaemon.Tests.Services
             Assert.Equal(parsed, LinuxTimerManager.ReadInterval(LinuxTimerManager.BuildTimerUnit(parsed)));
         }
 
+        /// <summary>
+        /// The next update after one, with a boot in between whose check finds nothing due, or without a boot,
+        /// played through the unit's own steps. Late by at most one step, or by what rounding the steps up adds.
+        /// </summary>
+        [Theory]
+        [InlineData("1d", null, 0)]
+        [InlineData("1d", 30, 3600)]
+        [InlineData("1d", 1380, 3600)]
+        [InlineData("1d", 1433, 3600)]
+        [InlineData("7h", 410, 3600)]
+        [InlineData("90m", null, 0)]
+        [InlineData("90m", 80, 2700)]
+        [InlineData("45m", 35, 2700)]
+        [InlineData("3601s", null, 1)]
+        [InlineData("3601s", 50, 1801)]
+        public void BuildTimerUnit_ABootCheckThatFindsNothingDue_PutsTheUpdateOffByAtMostAStep(string interval, int? bootMinutesAfterTheUpdate, int mostSecondsLate)
+        {
+            TimeSpan every = TimerInterval.Parse(interval)!.Value;
+            string unit = LinuxTimerManager.BuildTimerUnit(every);
+            TimeSpan step = TimerInterval.Parse(TimerSection(unit).Single(line => line.StartsWith("OnUnitActiveSec=", StringComparison.Ordinal)).Split('=')[1])!.Value;
+            DateTimeOffset updated = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            UpdateRun last = new UpdateRun(updated, updated, UpdateStarter.Timer, Array.Empty<UpdateFailure>());
+
+            DateTimeOffset check = updated + (bootMinutesAfterTheUpdate is int minutes ? TimeSpan.FromMinutes(minutes + 5) : step);
+            if (bootMinutesAfterTheUpdate != null)
+            {
+                Assert.False(last.IsNextDue(every, check));
+            }
+
+            while (!last.IsNextDue(every, check))
+            {
+                check += step;
+            }
+
+            TimeSpan late = check - updated - every;
+            Assert.InRange(late, -TimerInterval.Tolerance(every), TimeSpan.FromSeconds(mostSecondsLate));
+        }
+
         [SkippableTheory]
         [InlineData("30s")]
         [InlineData("45m")]
+        [InlineData("90m")]
         [InlineData("7h")]
         [InlineData("24h")]
         [InlineData("1d")]
@@ -175,7 +222,7 @@ namespace Updaemon.Tests.Services
         {
             string unit = LinuxTimerManager.BuildTimerUnit(TimeSpan.FromHours(1));
 
-            Assert.Null(LinuxTimerManager.ReadInterval(unit.Replace("OnUnitActiveSec=1h", "OnUnitActiveSec=1h 30min")));
+            Assert.Null(LinuxTimerManager.ReadInterval(unit.Replace("X-UpdaemonInterval=1h", "X-UpdaemonInterval=1h 30min")));
         }
 
         /// <summary>
@@ -289,7 +336,7 @@ namespace Updaemon.Tests.Services
             using (TempFileHelper temp = new TempFileHelper())
             {
                 UpdaemonScope scope = TestScope.Create(temp.TempDirectory, isSystem: true);
-                FakeSystemctl systemctl = new FakeSystemctl(scope) { Refused = "OnUnitActiveSec=1d" };
+                FakeSystemctl systemctl = new FakeSystemctl(scope) { Refused = "X-UpdaemonInterval=1d" };
                 await systemctl.Manager.SetTimerAsync(TimeSpan.FromHours(1), new ReachableServiceManager());
                 // A service unit an earlier version wrote comes back too.
                 await File.WriteAllTextAsync(BothUnits(scope)[1], ZeroXServiceUnit);
@@ -312,7 +359,7 @@ namespace Updaemon.Tests.Services
             using (TempFileHelper temp = new TempFileHelper())
             {
                 UpdaemonScope scope = TestScope.Create(temp.TempDirectory, isSystem: true);
-                FakeSystemctl systemctl = new FakeSystemctl(scope) { Refused = "OnUnitActiveSec=1d" };
+                FakeSystemctl systemctl = new FakeSystemctl(scope) { Refused = "X-UpdaemonInterval=1d" };
 
                 InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(
                     () => systemctl.Manager.SetTimerAsync(TimeSpan.FromDays(1), new ReachableServiceManager()));
@@ -365,7 +412,7 @@ namespace Updaemon.Tests.Services
             using (TempFileHelper temp = new TempFileHelper())
             {
                 UpdaemonScope scope = TestScope.Create(temp.TempDirectory, isSystem: true);
-                FakeSystemctl systemctl = new FakeSystemctl(scope) { Refused = "OnUnitActiveSec=1d" };
+                FakeSystemctl systemctl = new FakeSystemctl(scope) { Refused = "X-UpdaemonInterval=1d" };
                 await File.WriteAllTextAsync(BothUnits(scope)[0], ZeroXTimerUnit);
                 systemctl.IsEnabled = enabled;
                 systemctl.Running = running ? ZeroXTimerUnit : null;
