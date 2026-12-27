@@ -1,24 +1,26 @@
 using Updaemon.Configuration;
 using Updaemon.Tests.Helpers;
+using Updaemon.Tests.Mocks;
 
 namespace Updaemon.Tests.Configuration
 {
     /// <summary>
-    /// The running file is given fully resolved, as the OS reports it; the command path may lead to it through links.
+    /// Whether the running file is the one the scope's <c>updaemon</c> command leads to, as self-update asks: the
+    /// running file is given fully resolved, as the OS reports it; the command may lead to it through links.
     /// </summary>
     public class RunningExecutableTests : IDisposable
     {
         private readonly TempFileHelper _temp = new TempFileHelper();
+        private readonly UpdaemonScope _scope;
         private readonly string _binary;
 
         public RunningExecutableTests()
         {
+            _scope = TestScope.Create(_temp.TempDirectory);
             _binary = _temp.CreateTempFile("real/versions/1.0.0/updaemon", "");
         }
 
         public void Dispose() => _temp.Dispose();
-
-        private RunningExecutable Running => new RunningExecutable(_binary);
 
         private string Link(string relativePath, string target)
         {
@@ -28,45 +30,59 @@ namespace Updaemon.Tests.Configuration
             return path;
         }
 
+        private void LinkCommand(string target) => Link(Path.GetRelativePath(_temp.TempDirectory, _scope.UpdaemonCommandPath), target);
+
+        private async Task<bool> IsWhereTheCommandLeadsAsync(RunningExecutable running) =>
+            running.Is((await AppHarness.VersionStoreFor(_scope, new MockOutputWriter()).ReadCommandTargetAsync()).RealPath);
+
+        private Task<bool> RunningLeadsAsync() => IsWhereTheCommandLeadsAsync(new RunningExecutable(_binary));
+
         [Fact]
-        public void IsReachedThrough_LinkToTheFile_IsTrue()
+        public async Task Is_LinkToTheFile_IsTrue()
         {
-            Assert.True(Running.IsReachedThrough(Link("bin/updaemon", _binary)));
+            LinkCommand(_binary);
+
+            Assert.True(await RunningLeadsAsync());
         }
 
         [Fact]
-        public void IsReachedThrough_ChainOfLinks_IsTrue()
+        public async Task Is_ChainOfLinks_IsTrue()
         {
-            string first = Link("bin/first", _binary);
+            LinkCommand(Link("bin/first", _binary));
 
-            Assert.True(Running.IsReachedThrough(Link("bin/updaemon", first)));
+            Assert.True(await RunningLeadsAsync());
         }
 
         [Fact]
-        public void IsReachedThrough_TheFileItself_IsTrue()
+        public async Task Is_TheCommandItself_IsTrue()
         {
-            Assert.True(Running.IsReachedThrough(_binary));
+            string command = _temp.CreateTempFile(Path.GetRelativePath(_temp.TempDirectory, _scope.UpdaemonCommandPath), "");
+
+            Assert.True(await IsWhereTheCommandLeadsAsync(new RunningExecutable(command)));
         }
 
         [Fact]
-        public void IsReachedThrough_LinkThroughALinkedDirectory_IsTrue()
+        public async Task Is_LinkThroughALinkedDirectory_IsTrue()
         {
             // As when the scope root is given through a link, such as a linked /home.
             string linkedRoot = Link("alias", _temp.GetFullPath("real"));
+            LinkCommand(Path.Combine(linkedRoot, "versions", "1.0.0", "updaemon"));
 
-            Assert.True(Running.IsReachedThrough(Link("bin/updaemon", Path.Combine(linkedRoot, "versions", "1.0.0", "updaemon"))));
+            Assert.True(await RunningLeadsAsync());
         }
 
         [Fact]
-        public void IsReachedThrough_MissingCommand_IsFalse()
+        public async Task Is_MissingCommand_IsFalse()
         {
-            Assert.False(Running.IsReachedThrough(_temp.GetFullPath("bin/updaemon")));
+            Assert.False(await RunningLeadsAsync());
         }
 
         [Fact]
-        public void IsReachedThrough_AnotherFile_IsFalse()
+        public async Task Is_AnotherFile_IsFalse()
         {
-            Assert.False(Running.IsReachedThrough(_temp.CreateTempFile("bin/updaemon", "")));
+            _temp.CreateTempFile(Path.GetRelativePath(_temp.TempDirectory, _scope.UpdaemonCommandPath), "");
+
+            Assert.False(await RunningLeadsAsync());
         }
     }
 }

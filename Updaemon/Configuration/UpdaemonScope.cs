@@ -63,7 +63,10 @@ namespace Updaemon.Configuration
         public string ZeroXBackupDirectory => Path.Combine(RootDirectory, "0.x-backup");
 
         /// <summary>The <c>updaemon</c> command: a link to one of the versions in <see cref="UpdaemonVersionsDirectory"/>.</summary>
-        public string UpdaemonCommandPath => Path.Combine(BinDirectory, "updaemon");
+        public string UpdaemonCommandPath => Path.Combine(BinDirectory, UpdaemonCommandName);
+
+        /// <summary>What updaemon is run as.</summary>
+        public const string UpdaemonCommandName = "updaemon";
 
         /// <summary>
         /// Updaemon's own versions, one directory each, among the apps' under the name reserved for it: a file

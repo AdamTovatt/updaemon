@@ -65,7 +65,7 @@ namespace Updaemon.Commands
             {
                 await _versionStore.PlaceCopyAsync(_runningVersion, _runningExecutable.Path, cancellationToken);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UnrunnableBuildException)
+            catch (UpdaemonPlacementException ex)
             {
                 return _outputWriter.Fail($"updaemon {_runningVersion} was not installed: {ex.Message.TrimEnd('.')}.");
             }
@@ -74,7 +74,7 @@ namespace Updaemon.Commands
             // Run as root, through sudo, PATH is sudo's own, not the one commands are run with.
             if (!_scope.IsSystem)
             {
-                PathHint.WriteIfNeeded(_outputWriter, SearchPath, _scope.BinDirectory, UpdaemonScope.UpdaemonBinaryName);
+                PathHint.WriteIfNeeded(_outputWriter, SearchPath, _scope.BinDirectory, UpdaemonScope.UpdaemonCommandName);
             }
 
             return 0;
@@ -93,7 +93,8 @@ namespace Updaemon.Commands
                   system-wide as root, or your own. It is copied in beside updaemon's other
                   versions, must run there, and only then is the updaemon command switched
                   to it, in one step. The version the command led to before is kept for going
-                  back by hand. install.sh runs this on the build it downloaded and checked.
+                  back by hand, and updaemon's other versions are deleted. install.sh runs
+                  this on the build it downloaded and checked.
 
                 Examples:
                   sudo ./updaemon self-install

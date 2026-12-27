@@ -101,9 +101,11 @@ fi
 
 # Last, so a timer that cannot be set leaves nothing above unsaid. On by default; one that is set
 # keeps its interval, and one turned off stays off. Run from the downloaded copy, the same version
-# self-install just put in place, so whatever an older updaemon left is upgraded first. Exit 3:
-# this user's service manager cannot be reached (updaemon has said why); updaemon itself is
-# installed, so that is only a warning.
+# self-install just put in place: this script does not know where the scope's updaemon command
+# is, and under sudo, or without ~/.local/bin on PATH, 'updaemon' may not find it. Like any
+# command, it first upgrades what an older updaemon left. Exit 3: this user's service manager
+# cannot be reached (updaemon has said why); updaemon itself is installed, so that is only a
+# warning.
 timer_status=0
 "$download" timer 1h --keep || timer_status=$?
 if [ "$timer_status" -eq 3 ]; then

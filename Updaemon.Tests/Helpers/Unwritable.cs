@@ -20,7 +20,7 @@ namespace Updaemon.Tests.Helpers
         {
             UnixFileMode mode = File.GetUnixFileMode(directory);
             File.SetUnixFileMode(directory, ReadOnlyDirectory);
-            return new Restore(directory, mode);
+            return new OnDispose(() => File.SetUnixFileMode(directory, mode));
         }
 
         /// <summary>
@@ -56,23 +56,6 @@ namespace Updaemon.Tests.Helpers
             using (Make(directory))
             {
                 return await action();
-            }
-        }
-
-        private sealed class Restore : IDisposable
-        {
-            private readonly string _directory;
-            private readonly UnixFileMode _mode;
-
-            public Restore(string directory, UnixFileMode mode)
-            {
-                _directory = directory;
-                _mode = mode;
-            }
-
-            public void Dispose()
-            {
-                File.SetUnixFileMode(_directory, _mode);
             }
         }
     }

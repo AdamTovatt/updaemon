@@ -53,6 +53,30 @@ namespace Updaemon.Tests.Commands
             }
         }
 
+        [Fact]
+        public async Task Execute_OverUpdaemon130_LinksTheCommandAmongTheAppsAndLeavesTheFormerVersionsToTheNextCommand()
+        {
+            // install.sh on an SELinux host, where 1.3.0 kept its versions in the scope root.
+            using (AppHarness h = new AppHarness())
+            {
+                string former = h.Scope.FormerUpdaemonVersionsDirectory;
+                foreach (UpdaemonVersion version in new[] { UpdaemonVersion.Of(1, 2, 0), UpdaemonVersion.Of(1, 3, 0) })
+                {
+                    AppHarness.WriteUpdaemonBuild(Path.Combine(former, version.ToString(), UpdaemonScope.UpdaemonBinaryName), version);
+                }
+
+                h.LinkUpdaemonCommand(Path.Combine(former, "1.3.0", UpdaemonScope.UpdaemonBinaryName));
+                h.RunFromADownload(Running);
+
+                Assert.Equal(0, await SelfInstall(h).ExecuteAsync(Array.Empty<string>()));
+
+                Assert.Equal(h.Scope.GetUpdaemonBinaryPath(Running), h.UpdaemonLinkTarget());
+                Assert.Equal(new[] { Running.ToString() }, h.KeptUpdaemonVersions());
+                Assert.Equal(new[] { "1.2.0", "1.3.0" }, Directory.GetDirectories(former).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal));
+                Assert.True(h.VersionsMove().IsPending());
+            }
+        }
+
         public static TheoryData<bool, string, bool> SearchPaths => new TheoryData<bool, string, bool>
         {
             { false, "without it", true },
@@ -74,7 +98,8 @@ namespace Updaemon.Tests.Commands
                     "without it" => string.Join(Path.PathSeparator, "/usr/bin", h.Scope.BinDirectory + "-not"),
                     "with it" => string.Join(Path.PathSeparator, "/usr/bin", h.Scope.BinDirectory),
                     "with it ending in a slash" => string.Join(Path.PathSeparator, "/usr/bin", h.Scope.BinDirectory + "/"),
-                    _ => null,
+                    "unset" => null,
+                    _ => throw new ArgumentException($"No such PATH: {searchPath}", nameof(searchPath)),
                 };
 
                 Assert.Equal(0, await SelfInstall(h, path).ExecuteAsync(Array.Empty<string>()));

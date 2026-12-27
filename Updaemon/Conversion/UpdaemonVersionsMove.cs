@@ -79,7 +79,8 @@ namespace Updaemon.Conversion
 
                 Directory.Delete(Former, recursive: true);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UnrunnableBuildException)
+            // Placing the copy fails one way, saying why; removing the former directory as the file system does.
+            catch (Exception ex) when (ex is UpdaemonPlacementException or IOException or UnauthorizedAccessException)
             {
                 _outputWriter.WriteError($"Warning: could not move updaemon's own versions to {Versions}: {ex.Message.TrimEnd('.')}. The next run tries again.");
                 return false;

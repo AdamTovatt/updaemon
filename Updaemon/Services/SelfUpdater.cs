@@ -56,7 +56,7 @@ namespace Updaemon.Services
                 return null;
             }
 
-            if (!_runningExecutable.IsReachedThrough(_scope.UpdaemonCommandPath))
+            if (!_runningExecutable.Is((await _versionStore.ReadCommandTargetAsync(cancellationToken)).RealPath))
             {
                 _outputWriter.WriteLine(
                     $"Self-update skipped: it replaces {_scope.UpdaemonCommandPath}, and this updaemon is {_runningExecutable.Path}.");
@@ -89,7 +89,7 @@ namespace Updaemon.Services
             {
                 await _versionStore.PlaceAsync(latest, (file, token) => DownloadAsync(latest, file, token), cancellationToken);
             }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            catch (UpdaemonPlacementException ex)
             {
                 return $"updating to {latest} failed: {ex.Message.TrimEnd('.')}. {current} stays.";
             }
