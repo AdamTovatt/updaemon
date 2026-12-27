@@ -57,6 +57,9 @@ namespace Updaemon.Commands
             _extensionInstaller = extensionInstaller;
         }
 
+        /// <summary>The directories commands are looked up in, as <c>PATH</c> lists them.</summary>
+        internal string? SearchPath { get; init; } = Environment.GetEnvironmentVariable("PATH");
+
         public string Name => "install";
 
         public string Description => "Install an app, or an extension of one, from a distribution plugin";
@@ -391,7 +394,7 @@ namespace Updaemon.Commands
             _outputWriter.WriteLine($"Installed {app.Name} {staged.Version} ({staged.Manifest.KindLabel}).");
             if (staged.Manifest.Command != null)
             {
-                PathHint.WriteIfNeeded(_outputWriter, Environment.GetEnvironmentVariable("PATH"), _scope.BinDirectory, staged.Manifest.Command);
+                PathHint.WriteIfNeeded(_outputWriter, SearchPath, _scope.BinDirectory, staged.Manifest.Command);
             }
 
             if (staged.Manifest.IsService)

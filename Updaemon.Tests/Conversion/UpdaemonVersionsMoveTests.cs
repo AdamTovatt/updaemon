@@ -1,5 +1,8 @@
+using Updaemon.Commands;
 using Updaemon.Configuration;
+using Updaemon.Conversion;
 using Updaemon.Tests.Helpers;
+using Updaemon.Tests.Mocks;
 
 namespace Updaemon.Tests.Conversion
 {
@@ -20,7 +23,7 @@ namespace Updaemon.Tests.Conversion
 
         private static string NewBinary(AppHarness h, UpdaemonVersion version) => h.Scope.GetUpdaemonBinaryPath(version);
 
-        private static string Script(UpdaemonVersion version) => $"#!/bin/sh\necho {version}\n";
+        private static string Script(UpdaemonVersion version) => AppHarness.UpdaemonBuildScript(version);
 
         private static string Moved(AppHarness h) => $"Moved updaemon {Linked} to {h.Scope.UpdaemonVersionsDirectory} and removed {Former(h)}.";
 
@@ -89,7 +92,10 @@ namespace Updaemon.Tests.Conversion
             }
         }
 
-        public static TheoryData<string> IndirectLinks => new TheoryData<string> { "by another name for its directory", "through a second link" };
+        public static TheoryData<string> IndirectLinks => new TheoryData<string>
+        {
+            "by another name for its directory", "through a second link", "by a relative link",
+        };
 
         [Theory]
         [MemberData(nameof(IndirectLinks))]
@@ -99,15 +105,21 @@ namespace Updaemon.Tests.Conversion
             using (AppHarness h = FormerInstall(rootIsALink: true))
             {
                 File.Delete(h.Scope.UpdaemonCommandPath);
-                if (how == "by another name for its directory")
+                switch (how)
                 {
-                    h.LinkUpdaemonCommand(Path.Combine(h.Root, "real-root", "versions", "1.3.0", "updaemon"));
-                }
-                else
-                {
-                    string second = Path.Combine(h.Root, "second-link");
-                    File.CreateSymbolicLink(second, FormerBinary(h, Linked));
-                    h.LinkUpdaemonCommand(second);
+                    case "by another name for its directory":
+                        h.LinkUpdaemonCommand(Path.Combine(h.Root, "real-root", "versions", "1.3.0", "updaemon"));
+                        break;
+                    case "through a second link":
+                        string second = Path.Combine(h.Root, "second-link");
+                        File.CreateSymbolicLink(second, FormerBinary(h, Linked));
+                        h.LinkUpdaemonCommand(second);
+                        break;
+                    case "by a relative link":
+                        h.LinkUpdaemonCommand(Path.GetRelativePath(h.Scope.BinDirectory, FormerBinary(h, Linked)));
+                        break;
+                    default:
+                        throw new ArgumentException($"No such link: {how}", nameof(how));
                 }
 
                 Assert.True(await h.VersionsMove().RunAsync(dryRun: false));
@@ -167,6 +179,8 @@ namespace Updaemon.Tests.Conversion
                 File.Delete(h.Scope.UpdaemonCommandPath);
                 switch (command)
                 {
+                    case "missing":
+                        break;
                     case "plain file":
                         File.WriteAllText(h.Scope.UpdaemonCommandPath, "updaemon 0.x");
                         break;
@@ -182,6 +196,8 @@ namespace Updaemon.Tests.Conversion
                         AppHarness.WriteUpdaemonBuild(build, Linked);
                         h.LinkUpdaemonCommand(build);
                         break;
+                    default:
+                        throw new ArgumentException($"No such command: {command}", nameof(command));
                 }
 
                 IReadOnlyList<string> before = h.Snapshot();
@@ -194,15 +210,27 @@ namespace Updaemon.Tests.Conversion
             }
         }
 
-        public static TheoryData<string> CommandsLeadingIntoTheFormerDirectoryInAnotherShape => new TheoryData<string>
+        private static readonly string[] OtherShapes =
         {
             "not a version", "not named updaemon", "through a link outside it", "through a link in it to a build elsewhere",
-            "through a version directory that is a link elsewhere",
+            "through a relative link in it to a build elsewhere", "through a version directory that is a link elsewhere",
         };
+
+        public static TheoryData<string, bool> CommandsLeadingIntoTheFormerDirectoryInAnotherShape()
+        {
+            TheoryData<string, bool> data = new TheoryData<string, bool>();
+            foreach (string shape in OtherShapes)
+            {
+                data.Add(shape, true);
+                data.Add(shape, false);
+            }
+
+            return data;
+        }
 
         [Theory]
         [MemberData(nameof(CommandsLeadingIntoTheFormerDirectoryInAnotherShape))]
-        public async Task RunAsync_CommandLeadsIntoTheFormerDirectoryInAnotherShape_KeepsItAndWarns(string shape)
+        public async Task RunAsync_CommandLeadsIntoTheFormerDirectoryInAnotherShape_KeepsItAndWarns(string shape, bool dryRun)
         {
             using (AppHarness h = FormerInstall())
             {
@@ -234,26 +262,32 @@ namespace Updaemon.Tests.Conversion
                         File.CreateSymbolicLink(FormerBinary(h, Linked), Build(Path.Combine(dev, "updaemon")));
                         h.LinkUpdaemonCommand(FormerBinary(h, Linked));
                         break;
-                    default:
+                    case "through a relative link in it to a build elsewhere":
+                        File.Delete(FormerBinary(h, Linked));
+                        File.CreateSymbolicLink(FormerBinary(h, Linked), Build(Path.Combine(dev, "updaemon")));
+                        h.LinkUpdaemonCommand(Path.GetRelativePath(h.Scope.BinDirectory, FormerBinary(h, Linked)));
+                        break;
+                    case "through a version directory that is a link elsewhere":
                         Directory.Delete(linkedDirectory, recursive: true);
                         Build(Path.Combine(dev, "updaemon"));
                         Directory.CreateSymbolicLink(linkedDirectory, dev);
                         h.LinkUpdaemonCommand(FormerBinary(h, Linked));
                         break;
+                    default:
+                        throw new ArgumentException($"No such shape: {shape}", nameof(shape));
                 }
 
                 IReadOnlyList<string> before = h.Snapshot();
 
-                Assert.True(await h.VersionsMove().RunAsync(dryRun: true));
-                Assert.False(await h.VersionsMove().RunAsync(dryRun: false));
+                Assert.Equal(dryRun, await h.VersionsMove().RunAsync(dryRun));
 
                 h.AssertUnchangedSince(before);
                 Assert.True(h.VersionsMove().IsPending());
                 string kept = $"{Former(h)} stays: {h.Scope.UpdaemonCommandPath} leads into it, but not to a version kept there.";
-                Assert.Equal(new[] { $"Moving updaemon's own versions would do nothing: {kept}" }, h.Output.Messages);
-                Assert.Equal(
-                    new[] { $"Warning: {kept} Link the command to another updaemon, or install updaemon again, and the next run removes it." },
-                    h.Output.Errors);
+                string[] preview = { $"Moving updaemon's own versions would do nothing: {kept}" };
+                string[] warning = { $"Warning: {kept} Link the command to another updaemon, or install updaemon again, and the next run removes it." };
+                Assert.Equal(dryRun ? preview : [], h.Output.Messages);
+                Assert.Equal(dryRun ? [] : warning, h.Output.Errors);
             }
         }
 
@@ -309,20 +343,17 @@ namespace Updaemon.Tests.Conversion
             {
                 case "copying":
                     File.SetUnixFileMode(linked, UnixFileMode.None);
-                    return new Restored(() => File.SetUnixFileMode(linked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute));
+                    return new OnDispose(() => File.SetUnixFileMode(linked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute));
                 case "running":
                     File.WriteAllText(linked, "#!/bin/sh\nexit 1\n");
-                    return new Restored(() => File.WriteAllText(linked, Script(Linked)));
+                    return new OnDispose(() => File.WriteAllText(linked, Script(Linked)));
                 case "linking":
                     return Unwritable.Make(h.Scope.BinDirectory);
-                default:
+                case "removing":
                     return Unwritable.Make(Former(h));
+                default:
+                    throw new ArgumentException($"No such step: {step}", nameof(step));
             }
-        }
-
-        private sealed class Restored(Action restore) : IDisposable
-        {
-            public void Dispose() => restore();
         }
 
         [SkippableTheory]
@@ -351,6 +382,25 @@ namespace Updaemon.Tests.Conversion
 
                 Assert.Equal(NewBinary(h, Linked), h.UpdaemonLinkTarget());
                 Assert.Equal(Script(Linked), File.ReadAllText(NewBinary(h, Linked)));
+                Assert.False(Directory.Exists(Former(h)));
+            }
+        }
+
+        [Fact]
+        public async Task UpdateThroughTheGate_MovesBeforeItUpdates()
+        {
+            // The timer's 'update', from the release an older updaemon updated itself to.
+            using (AppHarness h = FormerInstall())
+            {
+                MockCommandFactory factory = new MockCommandFactory();
+                factory.RegisterCommand("update", h.Update());
+                LayoutUpgrades upgrades = new LayoutUpgrades(h.Converter(), h.VersionsMove());
+
+                int exitCode = await new CommandExecutor(factory, h.Output, new MockRunLock(), AppHarness.RunningVersion, upgrades, h.Scope).ExecuteAsync(new[] { "update" });
+
+                Assert.Equal(0, exitCode);
+                Assert.Equal(new[] { h.Scope.Announcement, Moved(h) }, h.Output.Messages.Take(2));
+                Assert.Equal(NewBinary(h, Linked), h.UpdaemonLinkTarget());
                 Assert.False(Directory.Exists(Former(h)));
             }
         }

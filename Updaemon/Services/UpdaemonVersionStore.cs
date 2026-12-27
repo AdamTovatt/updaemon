@@ -30,7 +30,9 @@ namespace Updaemon.Services
         }
 
         /// <summary>How long a build's <c>--version</c> may take; a build that hangs is not put in place.</summary>
-        internal TimeSpan SmokeRunTimeout { get; init; } = TimeSpan.FromSeconds(10);
+        internal TimeSpan SmokeRunTimeout { get; init; } = DefaultSmokeRunTimeout;
+
+        internal static readonly TimeSpan DefaultSmokeRunTimeout = TimeSpan.FromSeconds(10);
 
         /// <summary>
         /// Puts <paramref name="version"/> in place as the scope's updaemon. Its binary is written in the version's
@@ -42,8 +44,20 @@ namespace Updaemon.Services
         /// is left of a version it does not lead to.
         /// </summary>
         /// <param name="write">Creates the binary at the path it is given; throws, saying why, when it cannot.</param>
-        /// <exception cref="UnrunnableBuildException">The binary does not run as <paramref name="version"/>.</exception>
+        /// <exception cref="UpdaemonPlacementException">It was not put in place; the message says why.</exception>
         public async Task PlaceAsync(UpdaemonVersion version, Func<string, CancellationToken, Task> write, CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                await PutInPlaceAsync(version, write, cancellationToken);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new UpdaemonPlacementException(ex.Message, ex);
+            }
+        }
+
+        private async Task PutInPlaceAsync(UpdaemonVersion version, Func<string, CancellationToken, Task> write, CancellationToken cancellationToken)
         {
             UpdaemonVersion? previous = (await ReadCommandTargetAsync(cancellationToken)).VersionIn(_scope.UpdaemonVersionsDirectory)?.Version;
             string binary = _scope.GetUpdaemonBinaryPath(version);
@@ -56,7 +70,16 @@ namespace Updaemon.Services
 
                 // Left by a placement that was killed. Each one runs under the scope's lock, so no other writes it now.
                 Files.DeleteIfExists(partial);
-                await write(partial, cancellationToken);
+                try
+                {
+                    await write(partial, cancellationToken);
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // However the caller's step fails, such as a download refused for its checksum.
+                    throw new UpdaemonPlacementException(ex.Message, ex);
+                }
+
                 File.SetUnixFileMode(partial, AtomicFile.Executable);
                 await SmokeRunAsync(partial, version, cancellationToken);
                 File.Move(partial, binary, overwrite: true);
@@ -72,8 +95,16 @@ namespace Updaemon.Services
 
             try
             {
-                Files.CreateDirectoryOthersCanEnter(_scope.BinDirectory);
-                await _symlinkManager.CreateOrUpdateSymlinkAsync(_scope.UpdaemonCommandPath, binary, cancellationToken: cancellationToken);
+                _scope.CreateDirectory(_scope.BinDirectory);
+                try
+                {
+                    await _symlinkManager.CreateOrUpdateSymlinkAsync(_scope.UpdaemonCommandPath, binary, cancellationToken: cancellationToken);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    // A directory where the command goes, which is never replaced.
+                    throw new UpdaemonPlacementException(ex.Message, ex);
+                }
             }
             catch
             {
@@ -123,17 +154,17 @@ namespace Updaemon.Services
             }
             catch (Win32Exception ex)
             {
-                throw new UnrunnableBuildException($"it does not run: {ex.Message.TrimEnd('.')}", ex);
+                throw new UpdaemonPlacementException($"it does not run: {ex.Message.TrimEnd('.')}", ex);
             }
             catch (TimeoutException ex)
             {
-                throw new UnrunnableBuildException($"'updaemon --version' did not finish within {SmokeRunTimeout.TotalSeconds} seconds", ex);
+                throw new UpdaemonPlacementException($"'updaemon --version' did not finish within {SmokeRunTimeout.TotalSeconds} seconds", ex);
             }
 
             string printed = smoke.StdOut.Trim();
             if (!smoke.Success || printed != version.ToString())
             {
-                throw new UnrunnableBuildException($"'updaemon --version' exited {smoke.ExitCode} printing '{printed}' instead of '{version}'");
+                throw new UpdaemonPlacementException($"'updaemon --version' exited {smoke.ExitCode} printing '{printed}' instead of '{version}'");
             }
         }
 
@@ -153,13 +184,13 @@ namespace Updaemon.Services
         }
 
         /// <summary>
-        /// Creates the directory as <see cref="Files.CreateDirectoryOthersCanEnter"/> does, and lets everyone read and
-        /// search it also when it was there already, as other users run the system scope's updaemon from it; what
-        /// else its mode allows is left as it is.
+        /// Creates the directory as the scope creates its directories, and lets everyone read and search it, also when
+        /// it was there already, as other users run the system scope's updaemon from it and the apps' versions are
+        /// open the same way; what else its mode allows is left as it is.
         /// </summary>
         private async Task CreateDirectoryOthersCanEnterAsync(string directory, CancellationToken cancellationToken)
         {
-            Files.CreateDirectoryOthersCanEnter(directory);
+            _scope.CreateDirectory(directory);
             await _filePermissionManager.MakeDirectoryEnterableAsync(directory, cancellationToken);
         }
     }

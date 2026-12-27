@@ -63,9 +63,9 @@ namespace Updaemon.Commands
                   Upgrades what an older updaemon left in this scope, in order: converts an
                   updaemon 0.x setup, then moves updaemon's own versions from versions/ under
                   the scope's root to the updaemon directory beside the apps. You rarely need
-                  to: the first command run in the scope (with sudo for a 0.x setup) does both
-                  by itself. This command previews them, and converts what an earlier
-                  conversion left out.
+                  to: the first command run in the scope but self-install (with sudo for a 0.x
+                  setup) does both by itself. This command previews them, and converts what
+                  an earlier conversion left out.
 
                   Each 0.x service or CLI tool becomes an app that keeps its versions, its
                   restart setting, as settings its unit's Environment= lines (on macOS, its

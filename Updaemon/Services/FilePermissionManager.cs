@@ -1,4 +1,5 @@
 using Updaemon.Interfaces;
+using Updaemon.IO;
 
 namespace Updaemon.Services
 {
@@ -131,13 +132,9 @@ namespace Updaemon.Services
                 return;
             }
 
-            UnixFileMode target = current | ReadAddBits;
             bool isDirectory = attrs.HasFlag(FileAttributes.Directory);
             bool anyExec = (current & ExecAddBits) != 0;
-            if (isDirectory || anyExec)
-            {
-                target |= ExecAddBits;
-            }
+            UnixFileMode target = current | (isDirectory || anyExec ? Files.Enterable : ReadAddBits);
 
             if (target != current)
             {

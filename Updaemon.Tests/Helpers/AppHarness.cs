@@ -1,6 +1,7 @@
 using Updaemon.Commands;
 using Updaemon.Configuration;
 using Updaemon.Conversion;
+using Updaemon.Interfaces;
 using Updaemon.IO;
 using Updaemon.Models;
 using Updaemon.Services;
@@ -96,7 +97,14 @@ namespace Updaemon.Tests.Helpers
         public RunningExecutable Executable { get; set; } = new RunningExecutable("/nonexistent/updaemon");
 
         /// <summary>The store of updaemon's own versions, which sets modes for real: everyone must be able to run them.</summary>
-        public UpdaemonVersionStore VersionStore() => new UpdaemonVersionStore(Scope, new SymlinkManager(), new FilePermissionManager(Output));
+        public UpdaemonVersionStore VersionStore() => VersionStoreFor(Scope, Output);
+
+        /// <summary>The store of <paramref name="scope"/>'s own versions, on the real file system, with <paramref name="smokeRunTimeout"/> when given.</summary>
+        public static UpdaemonVersionStore VersionStoreFor(UpdaemonScope scope, IOutputWriter output, TimeSpan? smokeRunTimeout = null) =>
+            new UpdaemonVersionStore(scope, new SymlinkManager(), new FilePermissionManager(output))
+            {
+                SmokeRunTimeout = smokeRunTimeout ?? UpdaemonVersionStore.DefaultSmokeRunTimeout,
+            };
 
         public SelfUpdater SelfUpdater() => new SelfUpdater(Scope, Config, Releases, VersionStore(), Output, RunningVersion, Executable);
 
@@ -118,8 +126,7 @@ namespace Updaemon.Tests.Helpers
 
         public SelfUpdater SelfUpdater(TimeSpan smokeRunTimeout)
         {
-            UpdaemonVersionStore versionStore = new UpdaemonVersionStore(Scope, new SymlinkManager(), new FilePermissionManager(Output)) { SmokeRunTimeout = smokeRunTimeout };
-            return new SelfUpdater(Scope, Config, Releases, versionStore, Output, RunningVersion, Executable);
+            return new SelfUpdater(Scope, Config, Releases, VersionStoreFor(Scope, Output, smokeRunTimeout), Output, RunningVersion, Executable);
         }
 
         /// <summary>
@@ -172,9 +179,12 @@ namespace Updaemon.Tests.Helpers
         public static void WriteUpdaemonBuild(string path, UpdaemonVersion version)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, $"#!/bin/sh\necho {version}\n");
+            File.WriteAllText(path, UpdaemonBuildScript(version));
             File.SetUnixFileMode(path, AtomicFile.Executable);
         }
+
+        /// <summary>What <see cref="WriteUpdaemonBuild"/> writes.</summary>
+        public static string UpdaemonBuildScript(UpdaemonVersion version) => $"#!/bin/sh\necho {version}\n";
 
         /// <summary>Where the scope's <c>updaemon</c> command links to, one step; null when it is no link.</summary>
         public string? UpdaemonLinkTarget() => File.ResolveLinkTarget(Scope.UpdaemonCommandPath, returnFinalTarget: false)?.FullName;

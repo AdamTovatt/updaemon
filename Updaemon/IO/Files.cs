@@ -23,8 +23,8 @@ namespace Updaemon.IO
 
         /// <summary>
         /// Creates <paramref name="directory"/> and whichever of its parents are missing, each readable and searchable
-        /// by everyone whatever the umask, as <c>mkdir -p</c> under umask 022 makes them: other users run what
-        /// updaemon installs, through them. A directory already there is left as it is.
+        /// by everyone whatever the umask, as <c>mkdir -p</c> under umask 022 makes them. A directory already there is
+        /// left as it is.
         /// </summary>
         public static void CreateDirectoryOthersCanEnter(string directory)
         {
@@ -42,7 +42,8 @@ namespace Updaemon.IO
             }
         }
 
-        private const UnixFileMode Enterable =
+        /// <summary>What everyone needs to enter a directory, or to run a file: read, and search or execute.</summary>
+        public const UnixFileMode Enterable =
             UnixFileMode.UserRead | UnixFileMode.UserExecute |
             UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
             UnixFileMode.OtherRead | UnixFileMode.OtherExecute;

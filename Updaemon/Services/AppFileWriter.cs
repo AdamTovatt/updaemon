@@ -65,6 +65,9 @@ namespace Updaemon.Services
         {
             string dataDirectory = _scope.GetDataDirectory(app.Name);
             string secretsFilePath = _scope.GetSecretsFilePath(app.Name);
+            // The app reaches its own data directory and settings file through these, whoever it runs as.
+            _scope.CreateDirectory(Path.GetDirectoryName(dataDirectory)!);
+            _scope.CreateDirectory(Path.GetDirectoryName(_scope.GetSettingsFilePath(app.Name))!);
             Directory.CreateDirectory(dataDirectory);
             if (app.RunAs != null)
             {

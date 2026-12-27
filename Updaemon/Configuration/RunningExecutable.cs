@@ -12,13 +12,9 @@ namespace Updaemon.Configuration
             Environment.ProcessPath ?? throw new InvalidOperationException("Cannot tell which file this updaemon runs from."));
 
         /// <summary>
-        /// Whether this is the file <paramref name="commandPath"/> leads to. Links are followed all the
-        /// way, in parent directories too, as the running file's own path already is.
+        /// Whether this is the file at <paramref name="realPath"/>, a path with every link followed, in its parent
+        /// directories too, as realpath(3) gives it and as the running file's own path is followed; false when null.
         /// </summary>
-        public bool IsReachedThrough(string commandPath)
-        {
-            string? command = LibC.RealPath(commandPath);
-            return command != null && command == LibC.RealPath(Path);
-        }
+        public bool Is(string? realPath) => realPath != null && realPath == LibC.RealPath(Path);
     }
 }

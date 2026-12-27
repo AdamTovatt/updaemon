@@ -245,7 +245,7 @@ namespace Updaemon.Services
         /// <summary>A first install's version was all there was: leave no empty directory behind, up to the app's own. Best effort.</summary>
         private static void DeleteEmptyDirectories(PackageLocation location)
         {
-            try
+            Files.TryDelete(() =>
             {
                 foreach (string directory in GetDirectories(location))
                 {
@@ -259,11 +259,7 @@ namespace Updaemon.Services
                         Directory.Delete(directory);
                     }
                 }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Best effort, as for the version itself.
-            }
+            });
         }
     }
 }
