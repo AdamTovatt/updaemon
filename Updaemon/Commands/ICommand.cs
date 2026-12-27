@@ -28,7 +28,8 @@ namespace Updaemon.Commands
 
         /// <summary>
         /// Whether the command, run with <paramref name="args"/>, needs the scope in this updaemon's layout. The
-        /// pending layout upgrades then run first, under the scope's lock. False for one that runs them itself.
+        /// pending layout upgrades then run first, under the scope's lock. False for one that runs them itself, and
+        /// for one that must run before them.
         /// </summary>
         bool NeedsCurrentLayout(string[] args);
 

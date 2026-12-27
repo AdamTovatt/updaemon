@@ -87,7 +87,8 @@ namespace Updaemon.Commands
                 string[] commandArgs = args[1..];
 
                 // What an older updaemon left is upgraded once, before any command reads it, unless the command
-                // runs the upgrades itself, as 'migrate' does, whose --dry-run must change nothing.
+                // runs the upgrades itself, as 'migrate' does, whose --dry-run must change nothing, or must run
+                // before them, as 'self-install' does, so that they run from the updaemon it puts in place.
                 bool upgradesFirst = command.NeedsCurrentLayout(commandArgs);
                 if (!command.ChangesState(commandArgs) && !(upgradesFirst && _upgrades.AnyPending()))
                 {

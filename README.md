@@ -68,6 +68,8 @@ curl -fsSL https://raw.githubusercontent.com/AdamTovatt/updaemon/master/install.
 
 The script installs the latest release for this machine and links the `updaemon` command to it: `/usr/local/bin/updaemon` system-wide, `~/.local/bin/updaemon` for you. It also turns on the update timer, every hour; `updaemon timer -` turns it off. From then on, `updaemon update` keeps updaemon itself up to date too (see [self-update](#self-update)). Running the script again does no harm: a timer that is set keeps its interval, and one turned off stays off.
 
+The script downloads the release to a folder of its own in `$TMPDIR` (`/tmp` when unset), checks it and runs it there, then has it install itself with [`updaemon self-install`](#self-install). Where files in that folder cannot be run, as on a `/tmp` mounted `noexec`, it says so; set `TMPDIR` to a folder where they can, passing it through `sudo` as `sudo TMPDIR=<folder> bash`.
+
 `updaemon help` lists the commands, `updaemon help <command>` explains one, `updaemon help publishing` prints [Publishing with Updaemon](PublishingWithUpdaemon.md), and `updaemon --version` prints the version.
 
 ### Installing an app
@@ -104,6 +106,7 @@ Who runs updaemon decides which apps it manages. As root, it manages system-wide
 | --- | --- | --- | --- | --- |
 | Config, secrets, plugins, app data | `/var/lib/updaemon` | `/usr/local/var/updaemon` | `~/.local/share/updaemon` | `~/Library/Application Support/updaemon` |
 | App versions | `/opt/<app>` | `/usr/local/opt/<app>` | `apps/<app>` under the above | `apps/<app>` under the above |
+| updaemon's own versions | `/opt/updaemon` | `/usr/local/opt/updaemon` | `apps/updaemon` under the above | `apps/updaemon` under the above |
 | Commands | `/usr/local/bin` | `/usr/local/bin` | `~/.local/bin` | `~/.local/bin` |
 | Services | `/etc/systemd/system` | `/Library/LaunchDaemons` | `~/.config/systemd/user` | `~/Library/LaunchAgents` |
 | Service logs | the journal | `/var/log/updaemon` | the journal | `~/Library/Logs/updaemon` |
@@ -118,7 +121,7 @@ The macOS update timer logs to `updaemon.log` in the service log directory above
 
 ### Upgrading from 0.x
 
-Re-run `install.sh` with `sudo`. The rest is automatic: the script then runs `updaemon timer`, which converts the 0.x setup before it does anything else and says what it converted. Any other `updaemon` command run as root (the update timer's included) converts it the same way.
+Re-run `install.sh` with `sudo`. The rest is automatic: the script puts the new updaemon in place, then runs its `timer` command, which converts the 0.x setup before it does anything else and says what it converted. Any other `updaemon` command run as root (the update timer's included) converts it the same way, except `self-install`.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/AdamTovatt/updaemon/master/install.sh | sudo bash
@@ -129,6 +132,18 @@ Each 0.x service or CLI tool becomes a system-wide app with the same name, sourc
 A service's drop-ins (the `.conf` files in `/etc/systemd/system/<app>.service.d/`, such as the `override.conf` that `systemctl edit` writes) are never changed or removed. The new unit has the same name as the 0.x one, so systemd goes on applying them to it, and the dry run and the conversion list each one with what it still sets (values other than `User=` are left out, as they can be secrets). systemd applies the unit and then its drop-ins in file name order, the last `User=` winning (an empty one means root), and the app runs as that user: when a drop-in's `User=` differs from the unit's, the drop-in's wins, as it did under 0.x, and the report says so. A variable a drop-in sets stays the drop-in's and does not become a setting, even when the unit sets it too, since a setting would win over it. Drop-ins elsewhere (`/run/systemd/system`, `/usr/lib/systemd/system`, or a `service.d` that applies to every service) are not read.
 
 An app is left out, and keeps running as before, when its unit was edited by hand in any other way, it runs as a user that does not exist, a drop-in has an `Environment=` line updaemon cannot read or one that sets `UPDAEMON_DATA_DIR`, its name is not a valid app name, it has no current version, or its unit, executable or command link is not what 0.x made. The report says which and what to do. Fix it, then run `sudo updaemon migrate` to convert what was left out; this also retries a plugin or the timer that failed. `sudo updaemon migrate --dry-run` shows what would be converted without changing anything. What the conversion replaces (the old config, unit template, units and timer) is kept in `0.x-backup` beside `config.json`.
+
+### Upgrading from 1.3.0 or earlier
+
+updaemon 1.3.0 and earlier kept their own versions in `versions/` under the scope's root, such as `/var/lib/updaemon/versions`. On a host with SELinux enforcing, systemd may not run a file there, so the update timer fails (`status=203/EXEC` in `journalctl -u updaemon`) and nothing is updated, updaemon included. Later releases keep them among the apps' versions (see the table above), where systemd runs them as it runs the apps, with no SELinux rule added.
+
+On such a host, re-run `install.sh` with `sudo`: the new release installs itself among the apps, and the command the script runs next removes the old folder.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AdamTovatt/updaemon/master/install.sh | sudo bash
+```
+
+Without SELinux, nothing needs doing. The first command a newer updaemon runs in the scope, other than `self-install`, moves it before anything else; that is usually the timer's next `update`, once 1.3.0 has updated itself. The move copies the version the `updaemon` command leads to among the apps, runs the copy, links the command to it and removes `versions/` with the other versions in it. That run's own self-update is then skipped once, as it runs from the binary just removed; the next run updates as usual. A move that fails says why, leaves the command as it was and is tried again by the next command. If the command leads into `versions/` by a link made by hand, to something updaemon did not put there, the folder is kept and each command warns until the link leads elsewhere. `updaemon migrate --dry-run` shows what would be moved, with `sudo` for the system-wide updaemon.
 
 ## CLI Commands
 
@@ -147,10 +162,11 @@ An argument in angle brackets (`< >`) is required; one in square brackets (`[ ]`
 | [remove](#remove) | Remove an app or an extension. |
 | [timer](#timer) | Check for updates on a schedule. |
 | [self-update](#self-update) | Turn updaemon's own updates on or off. |
+| [self-install](#self-install) | Install the updaemon you run as the `updaemon` command. |
 | [dist-install](#dist-install) | Install a distribution plugin. |
 | [dist-list](#dist-list) | List the installed plugins. |
 | [secret-set](#secret-set) | Set a secret for a plugin. |
-| [migrate](#migrate) | Convert an updaemon 0.x setup. |
+| [migrate](#migrate) | Convert an updaemon 0.x setup and move updaemon's own versions. |
 | help | `updaemon help [command]` shows help, and the version; `updaemon help publishing` prints the publishing guide. |
 
 ### install
@@ -282,7 +298,7 @@ If the timer cannot be started on Linux, the command fails after trying to put t
 updaemon self-update [on|off]
 ```
 
-When on, the default, `updaemon update` ends by updating updaemon to its latest release. The new version is downloaded into its own directory, beside the one running, must match its line in the release's `SHA256SUMS`, and must run (`updaemon --version`) before the `updaemon` command is switched to it in one step. If anything fails, the running version stays and `update` reports why. The previous version is kept until the next self-update.
+When on, the default, `updaemon update` ends by updating updaemon to its latest release. The new version is downloaded into its own directory, beside the one running, must match its line in the release's `SHA256SUMS`, and must run there (`updaemon --version`) before the `updaemon` command is switched to it in one step. If anything fails, the running version stays and `update` reports why. The previous version is kept until the next self-update.
 
 Registry plugins always come from the release of the updaemon that runs them: the first install or update after a self-update reinstalls them from the new release. If that fails, the apps using that plugin fail with the reason, and the installed plugin is kept.
 
@@ -293,6 +309,14 @@ Plugins installed from a URL are not updated; reinstall them with `dist-install`
 Self-update replaces only the scope's own `updaemon` command. Running the system-wide updaemon as another user skips it, and says so.
 
 Without an argument, shows whether self-update is on.
+
+### self-install
+
+```bash
+updaemon self-install
+```
+
+Installs the updaemon you run as the scope's `updaemon` command, at its own version: system-wide as root, or your own. It is copied in among updaemon's own versions (see [System-wide or per user](#system-wide-or-per-user)), must run there (`updaemon --version`), and only then is the `updaemon` command switched to it, in one step. The version the command led to before stays for going back by hand, and any other is deleted, as a self-update does; installing the version the command already leads to deletes nothing. Over updaemon 1.3.0 or earlier nothing stays to go back to: the command led into the old `versions/` folder, which the next command removes, or, from 0.x, was a plain file, which is replaced. `install.sh` runs it on the build it downloaded and checked; you rarely need to yourself.
 
 ### dist-install
 
@@ -328,7 +352,7 @@ Sets a secret for a plugin, such as `githubToken` for `github`. Without a value 
 updaemon migrate [--dry-run]
 ```
 
-Converts what is left of an updaemon 0.x setup (see [Upgrading from 0.x](#upgrading-from-0x)). With `--dry-run`, only shows what it would do.
+Upgrades what an older updaemon left in the scope, in order: converts what is left of an updaemon 0.x setup (see [Upgrading from 0.x](#upgrading-from-0x)), then moves updaemon's own versions out of `versions/` under the scope's root (see [Upgrading from 1.3.0 or earlier](#upgrading-from-130-or-earlier)). Each says when it has nothing to do; a 0.x setup is only ever system-wide, so in a user's own scope it says to run `sudo updaemon migrate` for one. With `--dry-run`, only shows what it would do.
 
 ### When a command is cut off
 
@@ -350,7 +374,6 @@ Everything updaemon keeps for a scope lives under its root directory (see [Syste
 config.json            installed plugins and apps
 last-update.json       the last update run, for status and for whether the timer's next one is due
 updaemon.lock          held while a command changes anything, so two never do at once
-versions/<version>/    updaemon itself; the updaemon command links to one
 plugins/<alias>/       each plugin's executable and secrets.txt
 settings/<app>.env     each app's settings, readable by everyone
 secrets/<app>.env      each app's secrets, readable only by the user it runs as
@@ -375,6 +398,8 @@ Each app's versions sit next to a `current` link to the one that runs. A service
 ```
 
 `extensions/` is there for an app that takes extensions, and holds a link to the current version of each; it can be empty. A download is called `<version>.partial` until it is complete and ready to run. One that a killed run left is deleted by the next download of that app or extension.
+
+updaemon keeps its own versions there too, in the `updaemon` directory among the apps' (`/opt/updaemon/<version>/updaemon`), and instead of a `current` link, the `updaemon` command links to one of them. That name is reserved, so no app can take it.
 
 ### config.json
 

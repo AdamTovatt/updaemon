@@ -389,9 +389,9 @@ namespace Updaemon.Commands
             }
 
             _outputWriter.WriteLine($"Installed {app.Name} {staged.Version} ({staged.Manifest.KindLabel}).");
-            if (staged.Manifest.Command != null && !IsOnPath(_scope.BinDirectory))
+            if (staged.Manifest.Command != null)
             {
-                _outputWriter.WriteLine($"Add {_scope.BinDirectory} to your PATH to run '{staged.Manifest.Command}'.");
+                PathHint.WriteIfNeeded(_outputWriter, Environment.GetEnvironmentVariable("PATH"), _scope.BinDirectory, staged.Manifest.Command);
             }
 
             if (staged.Manifest.IsService)
@@ -421,12 +421,6 @@ namespace Updaemon.Commands
 
                 _outputWriter.WriteLine($"{key} is required.");
             }
-        }
-
-        private static bool IsOnPath(string directory)
-        {
-            string? path = Environment.GetEnvironmentVariable("PATH");
-            return path != null && path.Split(':').Any(entry => entry.TrimEnd('/') == directory.TrimEnd('/'));
         }
 
         private sealed record InstallRequest(

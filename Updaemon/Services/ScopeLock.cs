@@ -1,5 +1,6 @@
 using Updaemon.Configuration;
 using Updaemon.Interfaces;
+using Updaemon.IO;
 
 namespace Updaemon.Services
 {
@@ -58,7 +59,7 @@ namespace Updaemon.Services
             string probePath = Path.Combine(directory, $".updaemon-write-check-{Guid.NewGuid():N}");
             try
             {
-                Directory.CreateDirectory(directory);
+                Files.CreateDirectoryOthersCanEnter(directory);
                 File.WriteAllText(probePath, string.Empty);
             }
             catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)

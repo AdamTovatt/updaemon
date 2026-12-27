@@ -59,7 +59,7 @@ namespace Updaemon.Tests.Commands
                 string linked = Path.Combine(h.Scope.FormerUpdaemonVersionsDirectory, "1.3.0", "updaemon");
                 Directory.CreateDirectory(Path.GetDirectoryName(linked)!);
                 File.WriteAllText(linked, "1.3.0");
-                File.CreateSymbolicLink(h.Scope.UpdaemonCommandPath, linked);
+                h.LinkUpdaemonCommand(linked);
                 IReadOnlyList<string> before = h.Snapshot();
 
                 Assert.Equal(0, await h.Migrate().ExecuteAsync(new[] { "--dry-run" }));
