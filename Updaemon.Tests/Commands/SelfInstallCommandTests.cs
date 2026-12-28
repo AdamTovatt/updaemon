@@ -42,7 +42,7 @@ namespace Updaemon.Tests.Commands
             using (AppHarness h = new AppHarness())
             {
                 UpdaemonVersion older = UpdaemonVersion.Of(0, 9, 0);
-                AppHarness.WriteUpdaemonBuild(h.Scope.GetUpdaemonBinaryPath(older), older);
+                FakeUpdaemonBuild.Write(h.Scope.GetUpdaemonBinaryPath(older), older);
                 h.LinkUpdaemonCommand(h.Scope.GetUpdaemonBinaryPath(older));
                 h.RunFromADownload(Running);
 
@@ -62,7 +62,7 @@ namespace Updaemon.Tests.Commands
                 string former = h.Scope.FormerUpdaemonVersionsDirectory;
                 foreach (UpdaemonVersion version in new[] { UpdaemonVersion.Of(1, 2, 0), UpdaemonVersion.Of(1, 3, 0) })
                 {
-                    AppHarness.WriteUpdaemonBuild(Path.Combine(former, version.ToString(), UpdaemonScope.UpdaemonBinaryName), version);
+                    FakeUpdaemonBuild.Write(Path.Combine(former, version.ToString(), UpdaemonScope.UpdaemonBinaryName), version);
                 }
 
                 h.LinkUpdaemonCommand(Path.Combine(former, "1.3.0", UpdaemonScope.UpdaemonBinaryName));

@@ -20,7 +20,10 @@ namespace Updaemon.Commands
             _outputWriter = outputWriter;
         }
 
-        public string Name => "set";
+        /// <summary>What the command is run as.</summary>
+        internal const string CommandName = "set";
+
+        public string Name => CommandName;
 
         public string Description => "Set an app's settings";
 

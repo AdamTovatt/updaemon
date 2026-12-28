@@ -13,8 +13,8 @@ namespace Updaemon.Services
     {
         private const string Owner = "AdamTovatt";
         private const string Repo = "updaemon";
-        private const string ReleasesUrl = $"https://github.com/{Owner}/{Repo}/releases";
-        private const string UpdaemonAssetName = "Updaemon";
+        internal const string ReleasesUrl = $"https://github.com/{Owner}/{Repo}/releases";
+        internal const string UpdaemonAssetName = "Updaemon";
 
         private readonly HttpClient _httpClient;
         private readonly IReleaseChecksums _checksums;

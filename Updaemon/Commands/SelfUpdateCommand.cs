@@ -20,7 +20,10 @@ namespace Updaemon.Commands
             _scope = scope;
         }
 
-        public string Name => "self-update";
+        /// <summary>What the command is run as.</summary>
+        internal const string CommandName = "self-update";
+
+        public string Name => CommandName;
 
         public string Description => "Turn updaemon's own updates on or off";
 

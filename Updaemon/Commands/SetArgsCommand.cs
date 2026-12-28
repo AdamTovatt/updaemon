@@ -20,7 +20,10 @@ namespace Updaemon.Commands
             _outputWriter = outputWriter;
         }
 
-        public string Name => "set-args";
+        /// <summary>What the command is run as.</summary>
+        internal const string CommandName = "set-args";
+
+        public string Name => CommandName;
 
         public string Description => "Set the arguments a service runs with";
 

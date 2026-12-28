@@ -30,7 +30,10 @@ namespace Updaemon.Commands
             _scope = scope;
         }
 
-        public string Name => "remove";
+        /// <summary>What the command is run as.</summary>
+        internal const string CommandName = "remove";
+
+        public string Name => CommandName;
 
         public string Description => "Remove an app, or an extension of one";
 

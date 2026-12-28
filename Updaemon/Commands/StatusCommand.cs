@@ -45,7 +45,10 @@ namespace Updaemon.Commands
             _time = time;
         }
 
-        public string Name => "status";
+        /// <summary>What the command is run as.</summary>
+        internal const string CommandName = "status";
+
+        public string Name => CommandName;
 
         public string Description => "Show installed apps and updaemon's own state";
 

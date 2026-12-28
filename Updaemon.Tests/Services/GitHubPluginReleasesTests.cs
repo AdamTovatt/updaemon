@@ -18,7 +18,7 @@ namespace Updaemon.Tests.Services
         /// <see cref="RepositoryExists"/>, its latest release as <see cref="LatestJson"/>, and release
         /// <see cref="ApiTag"/> as <see cref="ReleaseJson"/>. <see cref="Refusal"/>, when set, answers every API call.
         /// </summary>
-        private sealed class FakeGitHub : HttpMessageHandler
+        private sealed class FakePluginGitHub : HttpMessageHandler
         {
             public string? LatestRedirect { get; init; }
 
@@ -66,7 +66,7 @@ namespace Updaemon.Tests.Services
 
         private readonly MockSecretsManager _secrets = new MockSecretsManager();
 
-        private GitHubPluginReleases Releases(FakeGitHub github) =>
+        private GitHubPluginReleases Releases(FakePluginGitHub github) =>
             new GitHubPluginReleases(new HttpClient(github), new HostPlatform(false, "linux-arm64"), _secrets);
 
         private Task SetTokenAsync(string token) => _secrets.SetSecretAsync("github", "githubToken", token);
@@ -80,7 +80,7 @@ namespace Updaemon.Tests.Services
         [Fact]
         public async Task GetLatestTagAsync_NoToken_ReadsTheTagWhereLatestRedirects()
         {
-            FakeGitHub github = new FakeGitHub { LatestRedirect = "https://github.com/someone/updaemon-s3/releases/tag/plugin%2F2.1" };
+            FakePluginGitHub github = new FakePluginGitHub { LatestRedirect = "https://github.com/someone/updaemon-s3/releases/tag/plugin%2F2.1" };
 
             Assert.Equal("plugin/2.1", await Releases(github).GetLatestTagAsync("someone", "updaemon-s3"));
             Assert.Single(github.Requests);
@@ -89,7 +89,7 @@ namespace Updaemon.Tests.Services
         [Fact]
         public async Task GetLatestTagAsync_NoTokenAndNoRelease_SaysSo()
         {
-            FakeGitHub github = new FakeGitHub { LatestRedirect = "https://github.com/someone/updaemon-s3/releases" };
+            FakePluginGitHub github = new FakePluginGitHub { LatestRedirect = "https://github.com/someone/updaemon-s3/releases" };
 
             InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(() => Releases(github).GetLatestTagAsync("someone", "updaemon-s3"));
 
@@ -99,7 +99,7 @@ namespace Updaemon.Tests.Services
         [Fact]
         public async Task GetLatestTagAsync_NoTokenAndNotFound_NeedsAToken()
         {
-            CredentialNeededException ex = await Assert.ThrowsAsync<CredentialNeededException>(() => Releases(new FakeGitHub()).GetLatestTagAsync("someone", "updaemon-s3"));
+            CredentialNeededException ex = await Assert.ThrowsAsync<CredentialNeededException>(() => Releases(new FakePluginGitHub()).GetLatestTagAsync("someone", "updaemon-s3"));
 
             Assert.Equal(CredentialProblem.Missing, ex.Need.Problem);
             Assert.Equal("githubToken", ex.Need.Secret);
@@ -108,7 +108,7 @@ namespace Updaemon.Tests.Services
         [Fact]
         public async Task GetLatestTagAsync_WithAToken_ReadsTheApiWithIt()
         {
-            FakeGitHub github = new FakeGitHub { LatestJson = ReleaseWith() };
+            FakePluginGitHub github = new FakePluginGitHub { LatestJson = ReleaseWith() };
 
             await SetTokenAsync("tok");
 
@@ -123,7 +123,7 @@ namespace Updaemon.Tests.Services
         [InlineData(false, "someone/updaemon-s3 was not found on GitHub: it does not exist, or the githubToken cannot read it.")]
         public async Task GetLatestTagAsync_WithATokenAndNoLatestRelease_SaysWhetherTheRepositoryIsThere(bool repositoryExists, string expected)
         {
-            FakeGitHub github = new FakeGitHub { RepositoryExists = repositoryExists };
+            FakePluginGitHub github = new FakePluginGitHub { RepositoryExists = repositoryExists };
 
             await SetTokenAsync("tok");
 
@@ -135,7 +135,7 @@ namespace Updaemon.Tests.Services
         [Fact]
         public async Task GetLatestTagAsync_TokenRejected_NeedsANewOne()
         {
-            FakeGitHub github = new FakeGitHub { Refusal = () => new HttpResponseMessage(HttpStatusCode.Unauthorized) };
+            FakePluginGitHub github = new FakePluginGitHub { Refusal = () => new HttpResponseMessage(HttpStatusCode.Unauthorized) };
 
             await SetTokenAsync("old");
 
@@ -147,7 +147,7 @@ namespace Updaemon.Tests.Services
         [Fact]
         public async Task GetBuildAsync_NoToken_IsTheDownloadAddressesOfTheBuildAndItsSums()
         {
-            FakeGitHub github = new FakeGitHub { ReleaseJson = ReleaseWith("s3-linux-x64", "s3-linux-arm64", "s3-linux-arm64.zip", "SHA256SUMS") };
+            FakePluginGitHub github = new FakePluginGitHub { ReleaseJson = ReleaseWith("s3-linux-x64", "s3-linux-arm64", "s3-linux-arm64.zip", "SHA256SUMS") };
 
             PluginDownload download = await Releases(github).GetBuildAsync("someone", "updaemon-s3", "v2.1.0");
 
@@ -164,7 +164,7 @@ namespace Updaemon.Tests.Services
         [Fact]
         public async Task GetBuildAsync_WithAToken_IsTheApiAddressesWithTheToken()
         {
-            FakeGitHub github = new FakeGitHub { ReleaseJson = ReleaseWith("s3-linux-arm64", "SHA256SUMS") };
+            FakePluginGitHub github = new FakePluginGitHub { ReleaseJson = ReleaseWith("s3-linux-arm64", "SHA256SUMS") };
 
             await SetTokenAsync("tok");
 
@@ -177,7 +177,7 @@ namespace Updaemon.Tests.Services
         [Fact]
         public async Task GetBuildAsync_ReleaseWithoutSums_CannotBeVerified()
         {
-            FakeGitHub github = new FakeGitHub { ReleaseJson = ReleaseWith("s3-linux-arm64") };
+            FakePluginGitHub github = new FakePluginGitHub { ReleaseJson = ReleaseWith("s3-linux-arm64") };
 
             ChecksumException ex = await Assert.ThrowsAsync<ChecksumException>(() => Releases(github).GetBuildAsync("someone", "updaemon-s3", "v2.1.0"));
 
@@ -187,7 +187,7 @@ namespace Updaemon.Tests.Services
         [Fact]
         public async Task GetBuildAsync_TagWithASlash_IsEscapedInTheApiAddress()
         {
-            FakeGitHub github = new FakeGitHub { ApiTag = "plugin%2F2.1", ReleaseJson = ReleaseWith("s3-linux-arm64", "SHA256SUMS") };
+            FakePluginGitHub github = new FakePluginGitHub { ApiTag = "plugin%2F2.1", ReleaseJson = ReleaseWith("s3-linux-arm64", "SHA256SUMS") };
 
             PluginDownload download = await Releases(github).GetBuildAsync("someone", "updaemon-s3", "plugin/2.1");
 
@@ -198,7 +198,7 @@ namespace Updaemon.Tests.Services
         public async Task GetBuildAsync_NoSuchRelease_SaysSo()
         {
             InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(
-                () => Releases(new FakeGitHub()).GetBuildAsync("someone", "updaemon-s3", "v9.9.9"));
+                () => Releases(new FakePluginGitHub()).GetBuildAsync("someone", "updaemon-s3", "v9.9.9"));
 
             Assert.Equal("someone/updaemon-s3 has no release v9.9.9 on GitHub.", ex.Message);
         }
@@ -208,7 +208,7 @@ namespace Updaemon.Tests.Services
         [InlineData("Several assets in the release v2.1.0 of someone/updaemon-s3 are named", "s3-linux-arm64", "s3-full-linux-arm64")]
         public async Task GetBuildAsync_NotExactlyOneBuild_ListsTheAssets(string problem, params string[] assets)
         {
-            FakeGitHub github = new FakeGitHub { ReleaseJson = ReleaseWith(assets) };
+            FakePluginGitHub github = new FakePluginGitHub { ReleaseJson = ReleaseWith(assets) };
 
             ReleaseBuildException ex = await Assert.ThrowsAsync<ReleaseBuildException>(() => Releases(github).GetBuildAsync("someone", "updaemon-s3", "v2.1.0"));
 

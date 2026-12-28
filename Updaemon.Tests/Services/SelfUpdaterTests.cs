@@ -93,7 +93,7 @@ namespace Updaemon.Tests.Services
         {
             using (AppHarness h = ScopeRunningItsOwnUpdaemon())
             {
-                h.Releases.Publish(Next, printedVersion: "1.0.9");
+                h.Releases.Publish(Next, printedVersion: UpdaemonVersion.Of(1, 0, 9));
 
                 Assert.False(await h.SelfUpdateAsync());
 
@@ -134,7 +134,7 @@ namespace Updaemon.Tests.Services
         {
             using (AppHarness h = ScopeRunningItsOwnUpdaemon())
             {
-                h.Releases.PublishBuild(Next, "#!/bin/sh\nsleep 30\n");
+                h.Releases.PublishBuild(Next, FakeUpdaemonBuild.Script(Next, hangs: true));
 
                 Assert.False(await h.SelfUpdateAsync(h.SelfUpdater(smokeRunTimeout: TimeSpan.FromMilliseconds(200))));
 
@@ -287,7 +287,7 @@ namespace Updaemon.Tests.Services
             {
                 // As 0.x's install.sh left it.
                 Directory.CreateDirectory(h.Scope.BinDirectory);
-                File.WriteAllText(h.Scope.UpdaemonCommandPath, "#!/bin/sh\necho 0.10.0\n");
+                File.WriteAllText(h.Scope.UpdaemonCommandPath, FakeUpdaemonBuild.Script(UpdaemonVersion.Of(0, 10, 0)));
                 h.Executable = new RunningExecutable(h.Scope.UpdaemonCommandPath);
                 h.Releases.Publish(Next);
 

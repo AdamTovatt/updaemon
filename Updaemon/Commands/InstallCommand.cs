@@ -60,7 +60,10 @@ namespace Updaemon.Commands
         /// <summary>The directories commands are looked up in, as <c>PATH</c> lists them.</summary>
         internal string? SearchPath { get; init; } = Environment.GetEnvironmentVariable("PATH");
 
-        public string Name => "install";
+        /// <summary>What the command is run as.</summary>
+        internal const string CommandName = "install";
+
+        public string Name => CommandName;
 
         public string Description => "Install an app, or an extension of one, from a distribution plugin";
 

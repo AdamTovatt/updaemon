@@ -58,7 +58,7 @@ namespace Updaemon.Tests.Services
             {
                 // As a move cut off before it linked the command leaves it.
                 string binary = h.Scope.GetUpdaemonBinaryPath(Next);
-                AppHarness.WriteUpdaemonBuild(binary, Next);
+                FakeUpdaemonBuild.Write(binary, Next);
                 string copy = await Inode.OfAsync(binary);
                 string source = h.WriteDownload(Next);
 
@@ -215,7 +215,7 @@ namespace Updaemon.Tests.Services
                 await h.VersionStore().PlaceCopyAsync(Next, h.WriteDownload(Next));
 
                 Assert.Equal(new[] { binary }, Directory.GetFileSystemEntries(Path.GetDirectoryName(binary)!));
-                Assert.Equal(AppHarness.UpdaemonBuildScript(Next), File.ReadAllText(binary));
+                Assert.Equal(FakeUpdaemonBuild.Script(Next), File.ReadAllText(binary));
             }
         }
 

@@ -150,7 +150,7 @@ namespace Updaemon.Services
             ProcessRunner.Result smoke;
             try
             {
-                smoke = await ProcessRunner.RunAsync(new ProcessInvocation(binary, new[] { "--version" }) { Timeout = SmokeRunTimeout }, cancellationToken);
+                smoke = await ProcessRunner.RunAsync(new ProcessInvocation(binary, new[] { UpdaemonVersion.Flag }) { Timeout = SmokeRunTimeout }, cancellationToken);
             }
             catch (Win32Exception ex)
             {

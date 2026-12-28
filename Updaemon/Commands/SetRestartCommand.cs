@@ -19,7 +19,10 @@ namespace Updaemon.Commands
             _serviceDeployer = serviceDeployer;
         }
 
-        public string Name => "set-restart";
+        /// <summary>What the command is run as.</summary>
+        internal const string CommandName = "set-restart";
+
+        public string Name => CommandName;
 
         public string Description => "Set restart behavior after update (auto/manual)";
 

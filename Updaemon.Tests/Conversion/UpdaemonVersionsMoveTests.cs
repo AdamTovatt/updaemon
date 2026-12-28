@@ -23,7 +23,7 @@ namespace Updaemon.Tests.Conversion
 
         private static string NewBinary(AppHarness h, UpdaemonVersion version) => h.Scope.GetUpdaemonBinaryPath(version);
 
-        private static string Script(UpdaemonVersion version) => AppHarness.UpdaemonBuildScript(version);
+        private static string Script(UpdaemonVersion version) => FakeUpdaemonBuild.Script(version);
 
         private static string Moved(AppHarness h) => $"Moved updaemon {Linked} to {h.Scope.UpdaemonVersionsDirectory} and removed {Former(h)}.";
 
@@ -51,8 +51,8 @@ namespace Updaemon.Tests.Conversion
                 Directory.CreateSymbolicLink(h.Scope.RootDirectory, realRoot);
             }
 
-            AppHarness.WriteUpdaemonBuild(FormerBinary(h, Older), Older);
-            AppHarness.WriteUpdaemonBuild(FormerBinary(h, Linked), Linked);
+            FakeUpdaemonBuild.Write(FormerBinary(h, Older), Older);
+            FakeUpdaemonBuild.Write(FormerBinary(h, Linked), Linked);
             h.LinkUpdaemonCommand(FormerBinary(h, Linked));
             return h;
         }
@@ -68,7 +68,7 @@ namespace Updaemon.Tests.Conversion
                 string? copy = null;
                 if (aCopyIsThere)
                 {
-                    AppHarness.WriteUpdaemonBuild(NewBinary(h, Linked), Linked);
+                    FakeUpdaemonBuild.Write(NewBinary(h, Linked), Linked);
                     copy = await Inode.OfAsync(NewBinary(h, Linked));
                 }
 
@@ -136,7 +136,7 @@ namespace Updaemon.Tests.Conversion
             using (AppHarness h = FormerInstall())
             {
                 // As a move cut off after it linked the command leaves it, or a version put in place since.
-                AppHarness.WriteUpdaemonBuild(NewBinary(h, Latest), Latest);
+                FakeUpdaemonBuild.Write(NewBinary(h, Latest), Latest);
                 File.Delete(h.Scope.UpdaemonCommandPath);
                 h.LinkUpdaemonCommand(NewBinary(h, Latest));
                 IReadOnlyList<string> before = h.Snapshot();
@@ -193,7 +193,7 @@ namespace Updaemon.Tests.Conversion
                     case "elsewhere":
                         // A dev build linked by hand.
                         string build = Path.Combine(h.Root, "dev", "1.3.0", "updaemon");
-                        AppHarness.WriteUpdaemonBuild(build, Linked);
+                        FakeUpdaemonBuild.Write(build, Linked);
                         h.LinkUpdaemonCommand(build);
                         break;
                     default:
@@ -236,7 +236,7 @@ namespace Updaemon.Tests.Conversion
             {
                 string Build(string path)
                 {
-                    AppHarness.WriteUpdaemonBuild(path, Linked);
+                    FakeUpdaemonBuild.Write(path, Linked);
                     return path;
                 }
 

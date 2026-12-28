@@ -23,7 +23,10 @@ namespace Updaemon.Commands
             _updaemonVersion = updaemonVersion;
         }
 
-        public string Name => "dist-list";
+        /// <summary>What the command is run as.</summary>
+        internal const string CommandName = "dist-list";
+
+        public string Name => CommandName;
 
         public string Description => "List installed distribution plugins";
 

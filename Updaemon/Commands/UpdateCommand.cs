@@ -42,7 +42,10 @@ namespace Updaemon.Commands
             _time = time;
         }
 
-        public string Name => "update";
+        /// <summary>What the command is run as.</summary>
+        internal const string CommandName = "update";
+
+        public string Name => CommandName;
 
         public string Description => "Update all apps and updaemon itself, or one app or extension";
 

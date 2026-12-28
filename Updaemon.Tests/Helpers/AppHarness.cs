@@ -136,7 +136,7 @@ namespace Updaemon.Tests.Helpers
         public void RunTheScopesOwnUpdaemon()
         {
             string binary = Scope.GetUpdaemonBinaryPath(RunningVersion);
-            WriteUpdaemonBuild(binary, RunningVersion);
+            FakeUpdaemonBuild.Write(binary, RunningVersion);
             LinkUpdaemonCommand(binary);
             Executable = new RunningExecutable(binary);
         }
@@ -159,7 +159,7 @@ namespace Updaemon.Tests.Helpers
         public static string WriteDownload(string root, UpdaemonVersion printed)
         {
             string download = Path.Combine(root, "download", "updaemon");
-            WriteUpdaemonBuild(download, printed);
+            FakeUpdaemonBuild.Write(download, printed);
             File.SetUnixFileMode(download, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             return download;
         }
@@ -174,17 +174,6 @@ namespace Updaemon.Tests.Helpers
         /// <summary>The names of what is in updaemon's own versions directory: the versions kept, and anything left beside them.</summary>
         public IReadOnlyList<string> KeptUpdaemonVersions() =>
             Directory.GetFileSystemEntries(Scope.UpdaemonVersionsDirectory).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal).ToList();
-
-        /// <summary>Writes a build of updaemon at <paramref name="path"/>: a script that prints <paramref name="version"/>, as <c>--version</c> does.</summary>
-        public static void WriteUpdaemonBuild(string path, UpdaemonVersion version)
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, UpdaemonBuildScript(version));
-            File.SetUnixFileMode(path, AtomicFile.Executable);
-        }
-
-        /// <summary>What <see cref="WriteUpdaemonBuild"/> writes.</summary>
-        public static string UpdaemonBuildScript(UpdaemonVersion version) => $"#!/bin/sh\necho {version}\n";
 
         /// <summary>Where the scope's <c>updaemon</c> command links to, one step; null when it is no link.</summary>
         public string? UpdaemonLinkTarget() => File.ResolveLinkTarget(Scope.UpdaemonCommandPath, returnFinalTarget: false)?.FullName;
