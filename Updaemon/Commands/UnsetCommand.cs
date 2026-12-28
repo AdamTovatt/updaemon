@@ -20,7 +20,10 @@ namespace Updaemon.Commands
             _outputWriter = outputWriter;
         }
 
-        public string Name => "unset";
+        /// <summary>What the command is run as.</summary>
+        internal const string CommandName = "unset";
+
+        public string Name => CommandName;
 
         public string Description => "Remove an app's settings";
 

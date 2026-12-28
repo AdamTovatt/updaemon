@@ -39,7 +39,10 @@ namespace Updaemon.Commands
             _outputWriter = outputWriter;
         }
 
-        public string Name => "rollback";
+        /// <summary>What the command is run as.</summary>
+        internal const string CommandName = "rollback";
+
+        public string Name => CommandName;
 
         public string Description => "Go back to an earlier version of an app or extension";
 

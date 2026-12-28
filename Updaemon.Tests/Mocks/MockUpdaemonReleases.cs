@@ -1,5 +1,6 @@
 using Updaemon.Configuration;
 using Updaemon.Interfaces;
+using Updaemon.Tests.Helpers;
 
 namespace Updaemon.Tests.Mocks
 {
@@ -21,10 +22,13 @@ namespace Updaemon.Tests.Mocks
         /// <summary>Thrown when downloading, as when the release has no build for this machine or it fails its checksum.</summary>
         public Exception? DownloadFailure { get; set; }
 
-        /// <summary>Publishes <paramref name="version"/> as the latest release; its build prints <paramref name="printedVersion"/>, by default its own.</summary>
-        public void Publish(UpdaemonVersion version, string? printedVersion = null, int exitCode = 0)
+        /// <summary>
+        /// Publishes <paramref name="version"/> as the latest release; its build's <c>--version</c> prints
+        /// <paramref name="printedVersion"/>, by default its own, and exits with <paramref name="exitCode"/>.
+        /// </summary>
+        public void Publish(UpdaemonVersion version, UpdaemonVersion? printedVersion = null, int exitCode = 0)
         {
-            PublishBuild(version, $"#!/bin/sh\necho '{printedVersion ?? version.ToString()}'\nexit {exitCode}\n");
+            PublishBuild(version, FakeUpdaemonBuild.Script(printedVersion ?? version, exitCodes: new Dictionary<string, int> { [UpdaemonVersion.Flag] = exitCode }));
         }
 
         /// <summary>Publishes <paramref name="version"/> as the latest release, its build being <paramref name="content"/>.</summary>

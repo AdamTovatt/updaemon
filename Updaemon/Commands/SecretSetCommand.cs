@@ -18,7 +18,10 @@ namespace Updaemon.Commands
             _prompter = prompter;
         }
 
-        public string Name => "secret-set";
+        /// <summary>What the command is run as.</summary>
+        internal const string CommandName = "secret-set";
+
+        public string Name => CommandName;
 
         public string Description => "Set a secret for a plugin";
 

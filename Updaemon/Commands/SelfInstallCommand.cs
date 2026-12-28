@@ -34,7 +34,10 @@ namespace Updaemon.Commands
         /// <summary>The directories commands are looked up in, as <c>PATH</c> lists them.</summary>
         internal string? SearchPath { get; init; } = Environment.GetEnvironmentVariable("PATH");
 
-        public string Name => "self-install";
+        /// <summary>What the command is run as: install.sh runs the build it downloaded with it.</summary>
+        internal const string CommandName = "self-install";
+
+        public string Name => CommandName;
 
         public string Description => "Install this updaemon as the updaemon command";
 

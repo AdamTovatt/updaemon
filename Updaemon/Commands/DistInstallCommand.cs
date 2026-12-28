@@ -27,7 +27,10 @@ namespace Updaemon.Commands
             _credentials = credentials;
         }
 
-        public string Name => "dist-install";
+        /// <summary>What the command is run as.</summary>
+        internal const string CommandName = "dist-install";
+
+        public string Name => CommandName;
 
         public string Description => "Install a distribution service plugin";
 

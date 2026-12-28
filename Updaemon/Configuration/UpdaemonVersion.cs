@@ -19,6 +19,9 @@ namespace Updaemon.Configuration
 
         private Version Value { get; }
 
+        /// <summary>The flag updaemon prints its version for: a new updaemon is smoke-run with it before it is put in place.</summary>
+        internal const string Flag = "--version";
+
         // The assembly version, not the informational one, which the SDK may suffix with a commit hash.
         public static UpdaemonVersion Current { get; } = FromAssembly(typeof(UpdaemonVersion).Assembly.GetName().Version!);
 

@@ -322,20 +322,9 @@ namespace Updaemon.Tests.Commands
             int exitCode = await Executor(new MockCommandFactory(), outputWriter).ExecuteAsync(new[] { "help", topic });
 
             Assert.Equal(0, exitCode);
-            string guide = File.ReadAllText(RepositoryFile("PublishingWithUpdaemon.md"));
+            string guide = File.ReadAllText(Repository.PathOf("PublishingWithUpdaemon.md"));
             // Its link back to the README leads nowhere in a terminal; the rest is printed as it is.
             Assert.Equal(new[] { guide[guide.IndexOf("# Publishing with Updaemon", StringComparison.Ordinal)..] }, outputWriter.Messages.Select(line => line + "\n"));
-        }
-
-        private static string RepositoryFile(string name)
-        {
-            DirectoryInfo? directory = new DirectoryInfo(AppContext.BaseDirectory);
-            while (directory != null && !File.Exists(Path.Combine(directory.FullName, "Updaemon.sln")))
-            {
-                directory = directory.Parent;
-            }
-
-            return Path.Combine(directory?.FullName ?? throw new DirectoryNotFoundException("Updaemon.sln was not found above the test binaries."), name);
         }
 
         [Fact]

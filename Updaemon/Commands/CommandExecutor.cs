@@ -37,8 +37,8 @@ namespace Updaemon.Commands
 
             string commandName = args[0].ToLowerInvariant();
 
-            // Flags in place of a command. Just the version: install.sh and self-update smoke-run a new updaemon with it.
-            if (commandName == "--version")
+            // Flags in place of a command. Just the version.
+            if (commandName == UpdaemonVersion.Flag)
             {
                 if (args.Length > 1)
                 {

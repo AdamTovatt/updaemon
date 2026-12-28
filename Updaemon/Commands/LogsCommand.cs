@@ -21,7 +21,10 @@ namespace Updaemon.Commands
             _outputWriter = outputWriter;
         }
 
-        public string Name => "logs";
+        /// <summary>What the command is run as.</summary>
+        internal const string CommandName = "logs";
+
+        public string Name => CommandName;
 
         public string Description => "Show an app's service log";
 

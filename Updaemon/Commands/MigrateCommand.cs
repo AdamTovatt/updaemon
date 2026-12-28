@@ -17,7 +17,10 @@ namespace Updaemon.Commands
             _outputWriter = outputWriter;
         }
 
-        public string Name => "migrate";
+        /// <summary>What the command is run as.</summary>
+        internal const string CommandName = "migrate";
+
+        public string Name => CommandName;
 
         public string Description => "Convert an updaemon 0.x setup and move updaemon's own versions";
 

@@ -21,14 +21,17 @@ namespace Updaemon.Commands
             _outputWriter = outputWriter;
         }
 
-        public string Name => "timer";
+        /// <summary>What the command is run as: install.sh turns the timer on with it.</summary>
+        internal const string CommandName = "timer";
+
+        public string Name => CommandName;
 
         public string Description => "Manage automatic update timer";
 
         public string Usage => "updaemon timer [<interval> [--keep] | -]";
 
         /// <summary>Sets the interval only when no timer was ever set; install.sh turns the timer on with it.</summary>
-        private const string KeepOption = "--keep";
+        internal const string KeepOption = "--keep";
 
         /// <summary>The lines setting and turning off the timer print, so showing it reads the same.</summary>
         private const string IsOff = "The update timer is off. Turn it on with 'updaemon timer 1h'.";
